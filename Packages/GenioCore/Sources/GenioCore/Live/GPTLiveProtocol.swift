@@ -158,7 +158,7 @@ private extension Schema {
   func accepts(_ value: JSONValue) -> Bool {
     switch (self, value) {
     case (.string(_, let choices), .string(let text)): return choices?.contains(text) ?? true
-    case (.integer, .number(let n)): return n >= 1 && n <= 12 && n.rounded() == n
+    case (.integer, .number(let n)): return n >= 1 && n <= Double(PlanRules.maxSteps) && n.rounded() == n
     case (.boolean, .bool): return true
     case (.array(_, let item, _, _), .array(let array)): return array.allSatisfy(item.accepts)
     case (.object(let properties, let required), .object(let object)):

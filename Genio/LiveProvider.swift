@@ -46,7 +46,6 @@ enum LiveProvider: String {
   }
 
   static var openAIEndpoint: URL? { openAIConfiguration?.endpoint }
-  static var openAIToken: String? { openAIConfiguration?.token }
 
   static func validatedEndpoint(_ input: String) -> URL? {
     let value = input.trimmingCharacters(in: .whitespacesAndNewlines)

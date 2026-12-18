@@ -7,11 +7,9 @@ import MWDATInputs
 import UIKit
 
 /// Everything that talks to the glasses through Meta's DAT SDK (1.0):
-/// registration with Meta AI, the device session, the camera stream (only the
-/// latest frame is kept, for Gemini to look at) and the capture button
-/// (Inputs). Listening is not done here: Gemini Live hears the user through
-/// the glasses' Bluetooth microphone (AudioManager), so the glasses' own
-/// speech recognition (DAT Speech) is not used and nothing is heard twice.
+/// registration with Meta AI, the device session, the camera stream and
+/// the capture button (Inputs). AudioManager or WebRTC handles Bluetooth
+/// audio separately. DAT Speech is not used.
 ///
 /// Inputs is experimental in DAT 1.0: it works for development and beta
 /// builds, not for App Store release yet.

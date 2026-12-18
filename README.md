@@ -91,7 +91,7 @@ In the app:
 
 ## Tests
 
-The task engine, the Gemini Live protocol and session, the tools and the media pacing live in a Swift package with unit tests (mocked WebSocket and HTTP, no network):
+The Swift package tests both live protocols, the task engine, tools and media pacing. It uses scripted WebSocket and WebRTC sessions without a network connection.
 
 ```bash
 cd Packages/GenioCore

@@ -9,7 +9,7 @@ the conversation. Both use the same local task engine.
 GenioController ─┬─ GlassesManager        DAT SDK: session, camera (latest frame, photos), capture button
                  ├─ AudioManager          standby, route checks and Gemini audio
                  ├─ LiveConversationEngine ── GeminiLiveSession (GenioCore) ── WebSocket
-                 │                          ├─ GPTLiveProtocol (GenioCore) + LiveRTCTransport
+                 │                          ├─ GPTLiveSession (GenioCore) + LiveRTCTransport
                  │                          └─ TaskTools (GenioCore) ── TaskEngine
                  ├─ CoachEngine ── GeminiVisionCoach (GenioCore) ── REST
                  ├─ (look_closely) ── GeminiCloseLook (GenioCore) ── REST
@@ -27,6 +27,7 @@ so it builds and tests on macOS (`swift test`):
 | `TaskStore` / `FileTaskStore` | atomic JSON in Application Support |
 | `LiveMessages` | the Live API wire format (setup, realtimeInput, toolResponse; server events) |
 | `GeminiLiveSession` | an actor: one WebSocket at a time, resumption, goAway, backoff, once-only tool calls |
+| `GPTLiveSession` | WebRTC negotiation, ordered tool execution and shutdown through `GPTLiveTransport` |
 | `GPTLiveProtocol` | GPT-Live data channel events, delegated tool calls and results |
 | `TaskTools` | shared function declarations and validation against the engine |
 | `LiveInstructions` | the system instruction (with the task), context recovery, app events, warnings |
@@ -103,7 +104,10 @@ the system instruction and a `[Genio]` recovery message carry the task again.
    also carries transcripts, task and memory context and tool results.
    `GPTLiveProtocol` collects calls per delegation and checks each against
    the advertised schema. Each completed batch gets one result per call
-   and a single continuation.
+   and a single continuation. One delegation can reuse its sampled frames,
+   so Genio accepts at most one visual completion proposal per delegation.
+   The next confirmation also needs a fresh local frame. The phone cannot
+   verify exactly which images OpenAI sampled.
 4. GPT-Live has no start or stop chime and no automatic reconnection.
    A dropped session requires a fresh call. The Log shows connected
    seconds only for GPT-Live. Check the actual Bluetooth route, video

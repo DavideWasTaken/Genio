@@ -65,7 +65,7 @@ final class LiveConversationEngine: ObservableObject {
   private var connectedSince: Date?
   /// User speech with arrival times, for checking quoted user words.
   private var heard: [(Date, String)] = []
-  /// Set while a function call runs: step changes made by Gemini's own call
+  /// Set while a function call runs: step changes made by a tool call
   /// are announced through the call's result, not again as an app event.
   private var inToolCall = false
   /// The task revision Gemini last saw (to resync after a reconnect).
@@ -83,7 +83,7 @@ final class LiveConversationEngine: ObservableObject {
   private var userTurnEnded = true
   /// The last start failed because of the microphone (not the network).
   private(set) var lastFailureWasAudio = false
-  /// Gemini turned the camera on: once a frame has been sent it is told to
+  /// Genio turned the camera on: once a frame has been sent it is told to
   /// answer, instead of waiting for the user to repeat the question.
   private var cameraFollowUp: Date?
   /// Genio's current turn already said it turns the camera on (acted on once).
@@ -93,7 +93,7 @@ final class LiveConversationEngine: ObservableObject {
   /// say whether Genio is speaking.
   private var modelTurnOpen = false
   private var lastModelAudio: Date?
-  /// When the last camera frame went to Gemini.
+  /// When the last camera frame went to the current provider.
   private var lastFrameSent: Date?
   /// Looks at the current step while the user is quiet.
   private var stepChecks = StepCheckPolicy()
@@ -131,7 +131,7 @@ final class LiveConversationEngine: ObservableObject {
   }
 
   var isActive: Bool { session != nil || gpt != nil }
-  /// Turns the glasses camera on or off for Gemini; false if it cannot.
+  /// Turns the glasses camera on or off for the live provider; false if it cannot.
   var cameraControl: ((Bool) -> Bool)?
   /// Takes a sharp still and asks a vision model about it (look_closely).
   var closeLook: ((String) async -> TaskTools.CloseLookResult)?
@@ -308,7 +308,10 @@ final class LiveConversationEngine: ObservableObject {
         onPauseRequested?()
       }
     } else {
-      if genioTurnEnded { genioTranscript = ""; genioTurnEnded = false }
+      if genioTurnEnded {
+        genioTranscript = ""
+        genioTurnEnded = false
+      }
       genioTranscript += text
       lastModelOutput = now
       isModelSpeaking = true
@@ -349,15 +352,15 @@ final class LiveConversationEngine: ObservableObject {
 
   // MARK: - App events for the conversation
 
-  /// A task change made by the app (the coach confirmed a step): Gemini
-  /// announces it. Changes Gemini made itself are skipped.
+  /// Announce task changes made outside the conversation, such as a step
+  /// confirmed by the separate vision coach.
   func taskEventOccurred(_ event: TaskEvent) {
     guard !inToolCall, isActive, let text = LiveInstructions.stepEvent(event) else { return }
     syncedRevision = engine.task?.revision
     sendAppText(text)
   }
 
-  /// A remark from the separate coach, to be said by Gemini. It goes out
+  /// A remark from the separate coach, to be said by Genio. It goes out
   /// when nobody is talking and is kept until Genio is heard saying it
   /// (see RemarkDelivery).
   func relayRemark(_ remark: String, kind: RemarkKind) {
@@ -384,9 +387,12 @@ final class LiveConversationEngine: ObservableObject {
     return RemarkDelivery.StepRef(index: task.current, revision: task.revision)
   }
 
-  /// A message from the app that Gemini answers aloud.
+  /// A message from the app that Genio answers aloud.
   private func sendAppText(_ text: String) {
-    if let gpt { gpt.append(.commentary, text); return }
+    if let gpt {
+      gpt.append(.commentary, text)
+      return
+    }
     guard let session else { return }
     checkMutedUntil = nil
     Task { await session.sendText(text) }
@@ -525,7 +531,7 @@ final class LiveConversationEngine: ObservableObject {
     }
     if call.name == TaskTools.Name.reportObservation.rawValue, response.response["speak"] == .bool(true),
        let message = call.args["message"]?.stringValue {
-      // Gemini says it itself: watched like a relayed one.
+      // Track the live provider's own warning like a relayed one.
       let kind = call.args["kind"]?.stringValue.flatMap(RemarkKind.init(rawValue:)) ?? .mistake
       delivery.expect(message, kind: kind, step: currentStepRef(), now: Date())
     }
@@ -590,7 +596,10 @@ final class LiveConversationEngine: ObservableObject {
     guard isActive, status == .live else { return }
     if let since = connectedSince { metrics.connectedSeconds = Date().timeIntervalSince(since) }
     defer { proactiveTick() }
-    if let gpt { refreshGPT(gpt); return }
+    if let gpt {
+      refreshGPT(gpt)
+      return
+    }
     guard let session else { return }
     refreshSpeaking()
     guard pacer.decide(frameTime: glasses.latestFrameTime, now: Date()) == .send else {
@@ -607,7 +616,7 @@ final class LiveConversationEngine: ObservableObject {
     syncMetrics(session)
   }
 
-  /// What the app says to Gemini without the user speaking: "you can see
+  /// What the app sends without the user speaking: "you can see
   /// now" after a camera request, a warning to say, and the periodic silent
   /// step check.
   private func proactiveTick() {
