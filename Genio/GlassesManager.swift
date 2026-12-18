@@ -1,4 +1,6 @@
+import CoreMedia
 import Foundation
+import GenioCore
 import MWDATCamera
 import MWDATCore
 import MWDATInputs
@@ -43,6 +45,9 @@ final class GlassesManager: ObservableObject {
   var onPress: ((CapturePressType) -> Void)?
   /// Diagnostic lines for the in-app log (errors, permission answers).
   var onLog: ((String) -> Void)?
+  /// New DAT frames for a live conversation only. Nil detaches its sender.
+  var onGenioFrame: ((CMSampleBuffer?) -> Void)?
+  private var genioCameraSince: UInt64?
 
   private var session: DeviceSession?
   private var camera: Camera?
@@ -64,6 +69,7 @@ final class GlassesManager: ObservableObject {
   /// The photo a close look asked for (see closeLookImage).
   private let photoBox = PhotoBox()
   /// Who needs the camera now ("genio", "test"); empty: it is paused.
+  var testingCamera: Bool { cameraUsers.contains("test") }
   private var cameraUsers: Set<String> = []
   /// The current Inputs reached `.active` at least once.
   private var buttonWasActive = false
@@ -248,6 +254,7 @@ final class GlassesManager: ObservableObject {
     inputs = nil
     buttonReady = false
     cameraActive = false
+    onGenioFrame?(nil)
     cameraRestarts = 0
     cameraRestarting = false
     streamingSince = nil
@@ -315,11 +322,18 @@ final class GlassesManager: ObservableObject {
       }
       camera = newCamera
       let latest = self.latest
-      newCamera.stream.videoFramePublisher.listen { [weak self] frame in
-        if latest.set(frame) {
-          Task { @MainActor in
-            self?.attachButton(to: session)
-            self?.pauseCameraIfUnneeded()
+      newCamera.stream.videoFramePublisher.listen { [weak self, weak newCamera] frame in
+        let received = DispatchTime.now().uptimeNanoseconds
+        let first = latest.set(frame)
+        Task { @MainActor in
+          guard let self, let newCamera, self.camera === newCamera else { return }
+          if first {
+            self.attachButton(to: session)
+            self.pauseCameraIfUnneeded()
+          }
+          // A test or connection-probe frame may have queued before GENIO requested video.
+          if let since = self.genioCameraSince, received >= since {
+            self.onGenioFrame?(frame.sampleBuffer)
           }
         }
       }.store(in: tokens)
@@ -408,6 +422,7 @@ final class GlassesManager: ObservableObject {
     cameraRestarts += 1
     cameraRestarting = true
     streamingSince = nil
+    onGenioFrame?(nil)
     log("Camera: restarting after \(reason) (\(cameraRestarts)/5)")
     camera?.stop()
     camera = nil
@@ -424,6 +439,11 @@ final class GlassesManager: ObservableObject {
   /// streams while anyone needs it and pauses when nobody does.
   func setCamera(needed: Bool, by user: String) {
     if needed { cameraUsers.insert(user) } else { cameraUsers.remove(user) }
+    let sharing = cameraUsers.contains("genio") && !cameraUsers.contains("test")
+    if sharing != (genioCameraSince != nil) {
+      genioCameraSince = sharing ? DispatchTime.now().uptimeNanoseconds : nil
+      if !sharing { onGenioFrame?(nil) }
+    }
     guard let session, status == .connected else {
       if needed { log("Camera: wanted by \(user), but the glasses are not connected") }
       return
@@ -451,6 +471,7 @@ final class GlassesManager: ObservableObject {
     old?.stop()
     streamingSince = nil
     cameraActive = false
+    onGenioFrame?(nil)
     latest.clear()
     log("Camera: off (\(reason))")
   }
