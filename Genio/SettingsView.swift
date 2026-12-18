@@ -10,33 +10,82 @@ struct SettingsView: View {
   @ObservedObject var glasses: GlassesManager
   @ObservedObject var live: LiveConversationEngine
   @Environment(\.dismiss) private var dismiss
+  @AppStorage(LiveProvider.selectionKey) private var provider = LiveProvider.gemini
+  @AppStorage(LiveProvider.coachOptInKey) private var useGeminiCoach = false
   @AppStorage(SettingKey.pressType) private var pressType = "shortPress"
   @AppStorage(SettingKey.geminiVoice) private var geminiVoice = LiveConversationEngine.defaultVoice
   @AppStorage(VoiceLanguage.settingKey) private var voiceLanguage = VoiceLanguage.automatic
-  @State private var apiKey = Keychain.geminiKey ?? ""
+  @State private var server = LiveProvider.openAIEndpoint
+  @State private var hasGeminiKey = LiveProvider.gemini.isConfigured
 
   var body: some View {
     NavigationStack {
       Form {
         Section {
-          SecureField(text: $apiKey) { Text("Gemini API key") }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          Label(LocalizedStringKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Key missing" : "Key saved"),
-                systemImage: apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "exclamationmark.circle" : "checkmark.circle.fill")
-            .font(.footnote)
-            .foregroundStyle(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.orange : Color.green)
-          Picker("Voice", selection: $geminiVoice) {
-            ForEach(LiveConversationEngine.voices, id: \.self) { Text(verbatim: $0).tag($0) }
+          Picker("Live provider", selection: $provider) {
+            Text(verbatim: LiveProvider.gemini.displayName).tag(LiveProvider.gemini)
+            Text(verbatim: LiveProvider.openAI.displayName).tag(LiveProvider.openAI)
+          }
+          .pickerStyle(.segmented)
+          if provider == .gemini {
+            Picker("Voice", selection: $geminiVoice) {
+              ForEach(LiveConversationEngine.voices, id: \.self) { Text(verbatim: $0).tag($0) }
+            }
           }
           Picker("Voice language", selection: $voiceLanguage) {
             Text("Automatic (iPhone)").tag(VoiceLanguage.automatic)
             ForEach(VoiceLanguage.allCases) { Text(verbatim: $0.displayName).tag($0.rawValue) }
           }
         } header: {
-          Text(verbatim: "Gemini")
+          Text("Live provider")
         } footer: {
-          Text("Your Gemini API key from aistudio.google.com, kept in this iPhone's keychain. Changes apply the next time GENIO starts.")
+          if genio.active { Text("End the call to change settings.") }
+        }
+        .disabled(genio.active)
+
+        if provider == .openAI {
+          Section {
+            NavigationLink {
+              CredentialView(genio: genio, provider: .openAI, server: $server, hasGeminiKey: $hasGeminiKey)
+            } label: {
+              LabeledContent("Session server") {
+                if let host = server?.host {
+                  Text(verbatim: host)
+                } else {
+                  Text("Set up").foregroundStyle(Color.genioViolet)
+                }
+              }
+            }
+          } header: {
+            Text(verbatim: provider.displayName)
+          } footer: {
+            Text("The server starts the session. Audio, task details and relevant saved memories go directly to OpenAI. When the camera is on, OpenAI also receives images from your glasses.")
+          }
+          .disabled(genio.active)
+
+          Section {
+            Toggle("Use Gemini for visual checks", isOn: $useGeminiCoach)
+            if useGeminiCoach {
+              geminiKeyLink
+              if !hasGeminiKey {
+                Text("Visual checks need a Gemini key. GPT-Live works without one.")
+                  .font(.footnote)
+                  .foregroundStyle(Color.orange)
+              }
+            }
+          } footer: {
+            Text("When enabled, Genio also sends camera images and task details to Google Gemini to check progress and take a closer look. It uses your saved Gemini key.")
+          }
+          .disabled(genio.active)
+        } else {
+          Section {
+            geminiKeyLink
+          } header: {
+            Text(verbatim: "Gemini")
+          } footer: {
+            Text("Your Gemini API key from aistudio.google.com, kept in this iPhone's keychain. Changes apply the next time GENIO starts.")
+          }
+          .disabled(genio.active)
         }
 
         Section {
@@ -56,12 +105,12 @@ struct SettingsView: View {
           } label: {
             Text("Test audio and camera")
           }
-          .disabled(genio.active)
         } header: {
           Text("Glasses")
         } footer: {
           Text("The button only starts GENIO; to switch off, say \"Genio stop\". If a short press also takes a photo, pick double or long.")
         }
+        .disabled(genio.active)
 
         Section {
           NavigationLink {
@@ -79,10 +128,6 @@ struct SettingsView: View {
         }
       }
       .navigationTitle("Settings")
-      .onChange(of: apiKey) { _, newValue in
-        Keychain.geminiKey = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        UserDefaults.standard.removeObject(forKey: SettingKey.coachModelResolved)
-      }
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }
@@ -90,6 +135,116 @@ struct SettingsView: View {
       }
     }
     .tint(Color.genioViolet)
+  }
+
+  private var geminiKeyLink: some View {
+    NavigationLink {
+      CredentialView(genio: genio, provider: .gemini, server: $server, hasGeminiKey: $hasGeminiKey)
+    } label: {
+      LabeledContent("Gemini API key") {
+        if hasGeminiKey {
+          Text("Key saved").foregroundStyle(Color.green)
+        } else {
+          Text("Key missing").foregroundStyle(Color.orange)
+        }
+      }
+    }
+  }
+}
+
+/// Changes take effect only on Save. Never prefill a secret or reuse a
+/// token entered for a different endpoint.
+private struct CredentialView: View {
+  @ObservedObject var genio: GenioController
+  let provider: LiveProvider
+  @Binding var server: URL?
+  @Binding var hasGeminiKey: Bool
+  @Environment(\.dismiss) private var dismiss
+  @State private var editedURL: String?
+  @State private var secret = ""
+  @State private var showError = false
+  @State private var confirmRemoval = false
+
+  private var endpoint: String { editedURL ?? server?.absoluteString ?? "" }
+  private var value: String { secret.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var isBroker: Bool { provider == .openAI }
+  private var hasSavedValue: Bool { isBroker ? server != nil : hasGeminiKey }
+  private var valid: Bool {
+    if isBroker {
+      return LiveProvider.validatedEndpoint(endpoint) != nil && LiveProvider.validToken(value)
+    }
+    return !value.isEmpty && !value.lowercased().hasPrefix("sk-")
+  }
+
+  var body: some View {
+    Form {
+      if isBroker {
+        Section {
+          TextField("Server URL", text: Binding(get: { endpoint }, set: { newURL in
+            if newURL != endpoint { secret = "" }
+            editedURL = newURL
+          }), prompt: Text(verbatim: "https://example.com/api/session"))
+          .keyboardType(.URL)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+        } header: {
+          Text("Server URL")
+        } footer: {
+          Text("Use the full HTTPS address ending in /api/session. If you change it, enter the token again.")
+            .foregroundStyle(!endpoint.isEmpty && LiveProvider.validatedEndpoint(endpoint) == nil ? Color.orange : Color.secondary)
+        }
+      }
+
+      Section {
+        SecureField(text: $secret) {
+          if isBroker { Text("Private app token") } else { Text("Gemini API key") }
+        }
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+      } footer: {
+        if isBroker {
+          Text("Enter the private token from your server (at least 32 characters). Never enter an OpenAI API key. Genio saves the token in this iPhone’s keychain.")
+            .foregroundStyle(!value.isEmpty && !LiveProvider.validToken(value) ? Color.orange : Color.secondary)
+        } else {
+          Text("Enter a Gemini API key from aistudio.google.com.")
+        }
+      }
+
+      if hasSavedValue {
+        Button("Remove saved credentials", role: .destructive) { confirmRemoval = true }
+          .confirmationDialog("Remove saved credentials?", isPresented: $confirmRemoval, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { save(removing: true) }
+          }
+      }
+      if genio.active { Text("End the call to change settings.") }
+    }
+    .disabled(genio.active)
+    .navigationTitle(Text(verbatim: provider.displayName))
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Save") { save(removing: false) }
+          .disabled(genio.active || !valid)
+      }
+    }
+    .alert("Could not update the keychain. Try again.", isPresented: $showError) {
+      Button("OK", role: .cancel) {}
+    }
+  }
+
+  private func save(removing: Bool) {
+    guard !genio.active, removing || valid else { return }
+    if isBroker {
+      let success = removing ? LiveProvider.removeBroker() : LiveProvider.saveBroker(endpoint: endpoint, token: value)
+      guard success else { showError = true; return }
+      server = removing ? nil : LiveProvider.validatedEndpoint(endpoint)
+    } else {
+      guard Keychain.saveGeminiKey(removing ? "" : value) else { showError = true; return }
+      hasGeminiKey = !removing
+      UserDefaults.standard.removeObject(forKey: SettingKey.coachModelResolved)
+    }
+    secret = ""
+    dismiss()
   }
 }
 
@@ -128,7 +283,7 @@ struct HardwareTestView: View {
       } header: {
         Text("Audio")
       } footer: {
-        Text("Speak: the bar should move. You should hear a chime on the glasses. This uses the same two-way Bluetooth audio as Gemini Live.")
+        Text("Speak and watch the bar move. You should hear a chime on the glasses. This uses the same two-way Bluetooth audio as a live call.")
       }
 
       Section {
@@ -193,11 +348,17 @@ struct LogView: View {
             Text(verbatim: genio.audio.route.input)
               .foregroundStyle(genio.audio.micIsGlasses ? Color.primary : Color.orange)
           }
-          LabeledContent("Frames sent") {
-            Text("\(live.metrics.framesSent) (dropped \(live.metrics.framesDropped), \(Int(live.metrics.frameLatency * 1000)) ms)")
-          }
-          LabeledContent("Session") {
-            Text("\(Int(live.metrics.connectedSeconds / 60)) min · \(live.metrics.totalTokens) tokens")
+          if LiveProvider.current == .gemini {
+            LabeledContent("Frames sent") {
+              Text("\(live.metrics.framesSent) (dropped \(live.metrics.framesDropped), \(Int(live.metrics.frameLatency * 1000)) ms)")
+            }
+            LabeledContent("Session") {
+              Text("\(Int(live.metrics.connectedSeconds / 60)) min · \(live.metrics.totalTokens) tokens")
+            }
+          } else {
+            LabeledContent("Session") {
+              Text("\(Int(live.metrics.connectedSeconds)) s")
+            }
           }
         }
       }

@@ -5,9 +5,11 @@ mocks. What follows needs real glasses, a real iPhone and a real network. Run
 it after installing a build; note the result and the Settings → Log for
 anything that fails.
 
-Setup: iPhone on iOS 18+, glasses charged and updated, paired in iOS
-Bluetooth settings **and** linked in Meta AI (Developer Mode on), Gemini API
-key in Settings.
+Use an iPhone on iOS 18+ and charged, updated glasses paired in iOS Bluetooth
+settings **and** linked in Meta AI with Developer Mode on. Check the hardware
+in section 1 for both providers. Sections 2–5 cover Gemini Live with a Gemini
+API key. Section 6 covers GPT-Live with a [private broker](../server/README.md).
+Keep secrets, private transcripts and task details out of shared test reports.
 
 ## 1. Glasses and audio route
 
@@ -28,7 +30,7 @@ key in Settings.
 - [ ] Say "Genio stop": GENIO switches off (Log: "Heard \"Genio stop\": switching off"); Camera pill goes grey. (The capture button takes a photo while GENIO is on: the glasses keep it.)
 - [ ] With GENIO on, the glasses' end-call gesture on the touchpad switches GENIO off (Log: "Call: ended from the system").
 - [ ] Say "ciao": Genio answers in the chosen Gemini voice, on the glasses.
-- [ ] Transcripts of you and Genio appear on the main screen.
+- [ ] Check the conversation entries in Settings → Log.
 - [ ] Talk over Genio while it speaks: it stops at once (barge-in) and listens.
 - [ ] Genio does not hear itself (no answers to its own words) with the volume up.
 
@@ -67,6 +69,25 @@ key in Settings.
 
 - [ ] Change the voice and the voice language: applied at the next start.
 - [ ] Settings → Log while GENIO is on: frames sent grow by about one a second; tokens grow.
+
+## 6. GPT-Live 1.2
+
+Use a trusted HTTPS broker and a test token. Record the iPhone, iOS version,
+glasses firmware and audio route. A hardware test chime alone cannot verify
+the native WebRTC audio path.
+
+- [ ] On a fresh install Gemini Live is the default. Choose **GPT-Live 1.2** in Settings. Leave **Use Gemini for visual checks** off and the Gemini key empty.
+- [ ] Before setup, the home screen with connected glasses prompts for a server and token. **Session server** rejects HTTP, a missing `/api/session`, a short token and a dummy `sk-` API key.
+- [ ] Enter a valid HTTPS endpoint and the private app token. Save, reopen Settings and confirm the server host appears. Change the address and check that saving requires re-entering the token. Cancel and confirm the original server still works.
+- [ ] Press the glasses button. Check live status and connected seconds in the Log. Expect no start chime, Gemini token count or JPEG frame counters. Confirm the provider, credentials and other settings are locked during the call.
+- [ ] Talk in both directions, interrupt an answer and check for echo. Verify that audio stays on the glasses with the camera off, after requesting a look and with the phone locked. Confirm the model sees a new object via live video only after the camera turns on.
+- [ ] Start a task. Say "fatto", "torna indietro" and "nuovo compito". Check step changes against the Log. Resume the saved task and check that a remembered fact survives a new call.
+- [ ] Ask about a current fact and verify delegated web search. Ask for a close-up with Gemini checks off. Confirm the app makes no Gemini requests. Repeat with a saved Gemini key while the switch stays off.
+- [ ] End the call, enable **Use Gemini for visual checks** and confirm the privacy notice. With a Gemini key saved, verify periodic checks during a step and a close-up on a small label. Turn the option off again and verify the checks stop in the next session.
+- [ ] Try a validly formatted but incorrect test token. Confirm startup fails cleanly and the Log contains no credentials. Restore the correct token.
+- [ ] Drop the network mid-task. Confirm the session ends without automatic reconnection. Restore connectivity, start a new call and check the saved step.
+- [ ] Test "Genio stop", system hang-up and glasses disconnect separately. Confirm the camera and microphone stop, with no end chime. Start again from the locked phone using the glasses button.
+- [ ] Switch back to Gemini Live and verify the saved Gemini key, chosen voice and task still work.
 
 ## Known risks to watch
 

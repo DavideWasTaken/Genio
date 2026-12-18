@@ -1,7 +1,7 @@
 import Foundation
 
-/// The language Genio speaks and listens in: the language Gemini is told to
-/// use, and the iOS voice for the few lines Genio says when Gemini cannot
+/// The language Genio speaks and listens in: the language the model is told to
+/// use, and the iOS voice for the few lines Genio says when the model cannot
 /// (no key, no connection). "Automatic" follows the iPhone's language.
 ///
 /// The screens follow the iPhone's language on their own (or the per-app
@@ -40,7 +40,7 @@ enum VoiceLanguage: String, CaseIterable, Identifiable {
     }
   }
 
-  /// How the instructions name the language Gemini must speak.
+  /// How the instructions name the language the model must speak.
   var promptName: String {
     switch self {
     case .italian: return "Italian"
@@ -52,6 +52,8 @@ enum VoiceLanguage: String, CaseIterable, Identifiable {
 
   enum Line {
     case noGeminiKey
+    case noOpenAIConfiguration
+    case openAIUnreachable
     case unreachable
     case microphoneUnavailable
   }
@@ -60,6 +62,10 @@ enum VoiceLanguage: String, CaseIterable, Identifiable {
     switch (self, line) {
     case (.italian, .noGeminiKey): return "Manca la chiave di Gemini nelle impostazioni."
     case (.english, .noGeminiKey): return "The Gemini key is missing in Settings."
+    case (.italian, .noOpenAIConfiguration): return "Configura il server e il token di GPT-Live nelle impostazioni."
+    case (.english, .noOpenAIConfiguration): return "Set the GPT-Live server and access token in Settings."
+    case (.italian, .openAIUnreachable): return "Non riesco a contattare GPT-Live. Controlla la rete e le impostazioni del server."
+    case (.english, .openAIUnreachable): return "I can't reach GPT-Live. Check the network and your server settings."
     case (.italian, .unreachable): return "Non riesco a contattare Gemini adesso."
     case (.english, .unreachable): return "I can't reach Gemini right now."
     case (.italian, .microphoneUnavailable): return "Non riesco ad aprire il microfono. Apri Genio sul telefono e riprova."

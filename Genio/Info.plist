@@ -79,7 +79,7 @@
 		<string>_bonjour._tcp</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Genio hears you through your glasses' microphone and talks with you through Gemini.</string>
+	<string>Genio hears you through your glasses' microphone and talks with you through the selected AI service.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

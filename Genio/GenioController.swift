@@ -21,20 +21,8 @@ enum Tuning {
   static let coachInterval: TimeInterval = 6
 }
 
-/// GENIO's behaviour:
-///
-///  - Press the glasses' capture button (or the big button on screen): GENIO
-///    on. A Gemini Live session opens: Gemini hears you through the glasses'
-///    microphone, sees through their camera (about one frame a second) and
-///    answers in its own voice on the glasses' speakers.
-///  - Say what you are doing: Gemini proposes a plan, TaskEngine validates it
-///    and guides you one step at a time. The step moves on when you say so,
-///    or when the camera shows it done consistently (Gemini's own looks and
-///    the separate vision coach, checked by TaskEngine).
-///  - Ask anything, any time; "new task", "back", "stop" work as you'd say
-///    them.
-///  - Press again (or say "Genio stop"): GENIO off. The task is saved, even
-///    across app restarts; the next press resumes it.
+/// A button press starts the selected live provider. Both use the same
+/// persistent task engine and optional Gemini vision coach.
 @MainActor
 final class GenioController: ObservableObject {
   @Published private(set) var active = false
@@ -52,6 +40,9 @@ final class GenioController: ObservableObject {
     makeCoach: { [unowned self] in await self.visionCoach() },
     interval: { Tuning.coachInterval },
     isBusy: { [unowned self] in self.live.isModelSpeaking })
+  private var generation = 0
+  private var provider = LiveProvider.gemini
+  private var useCoach = false
   private var cancellables: Set<AnyCancellable> = []
 
   /// The task, as TaskEngine knows it.
@@ -68,10 +59,10 @@ final class GenioController: ObservableObject {
     audio.onLog = { [weak self] line in self?.note(line) }
     live.onLog = { [weak self] line in self?.note(line) }
     live.onPauseRequested = { [weak self] in self?.pauseRequestedByLive() }
-    // The camera starts off; Gemini turns it on when it needs to see.
+    // The camera starts off and can be requested by either provider.
     live.cameraControl = { [weak self] on in
       guard let self, self.active, self.glasses.status == .connected else { return false }
-      self.note("Camera \(on ? "on" : "off") (asked by Gemini)")
+      self.note("Camera \(on ? "on" : "off") (asked by \(self.provider.displayName))")
       self.glasses.setCamera(needed: on, by: "genio")
       return true
     }
@@ -90,7 +81,10 @@ final class GenioController: ObservableObject {
     // The session gave up (bad key, no network for too long): switch off.
     live.$status.sink { [weak self] status in
       guard case .failed(let reason) = status else { return }
-      Task { @MainActor in self?.liveFailed(reason) }
+      let failedGeneration = self?.generation
+      Task { @MainActor in
+        if self?.generation == failedGeneration { self?.liveFailed(reason) }
+      }
     }.store(in: &cancellables)
     // Glasses connected and GENIO off: keep the app alive for the button.
     glasses.$status.removeDuplicates().sink { [weak self] _ in
@@ -126,32 +120,50 @@ final class GenioController: ObservableObject {
   }
 
   func start() {
-    guard !active else { return }
+    guard !active, !glasses.testingCamera else { return }
     // No glasses, no GENIO: it needs their camera, button and microphone.
     guard glasses.status == .connected else {
       note("GENIO needs the glasses connected first")
       return
     }
-    guard let key = Keychain.geminiKey, !key.isEmpty else {
-      note("GENIO needs a Gemini API key (Settings)")
-      speakFallback(.noGeminiKey)
-      return
+    provider = LiveProvider.current
+    let language = language
+    let startLive: () async -> Void
+    useCoach = LiveProvider.usesGeminiCoach
+    switch provider {
+    case .gemini:
+      guard let key = Keychain.geminiKey, !key.isEmpty else {
+        speakFallback(.noGeminiKey)
+        return
+      }
+      let settings = LiveConversationEngine.Settings(
+        apiKey: key,
+        model: LiveConversationEngine.defaultModel,
+        voice: defaults.string(forKey: SettingKey.geminiVoice) ?? LiveConversationEngine.defaultVoice,
+        framesPerSecond: Tuning.framesPerSecond,
+        languageName: language.promptName)
+      startLive = { [live] in await live.start(settings) }
+    case .openAI:
+      guard let broker = LiveProvider.openAIConfiguration else {
+        speakFallback(.noOpenAIConfiguration)
+        return
+      }
+      startLive = { [live, useCoach] in
+        await live.startGPT(endpoint: broker.endpoint, token: broker.token, language: language, closeLook: useCoach)
+      }
     }
+    generation += 1
+    let current = generation
     active = true
     UIApplication.shared.isIdleTimerDisabled = true
     taskEngine.resume()
     if task?.finished == true { taskEngine.clear() }
-    let settings = LiveConversationEngine.Settings(
-      apiKey: key,
-      model: LiveConversationEngine.defaultModel,
-      voice: defaults.string(forKey: SettingKey.geminiVoice) ?? LiveConversationEngine.defaultVoice,
-      framesPerSecond: Tuning.framesPerSecond,
-      languageName: language.promptName)
-    note("GENIO on (\(settings.model))")
+    note("GENIO on (\(provider.displayName))")
     Task {
-      await live.start(settings)
-      guard active, live.isActive else { return }
-      voice.chime(.on)
+      guard active, current == generation else { return }
+      await startLive()
+      guard active, current == generation, live.isActive else { return }
+      if provider == .gemini { voice.chime(.on) }
       updateCoach()
     }
   }
@@ -159,12 +171,14 @@ final class GenioController: ObservableObject {
   func stop() {
     guard active else { return }
     active = false
+    generation += 1
+    useCoach = false
     coach.stop()
     taskEngine.pause()
     live.stop()
     // Idle glasses keep only the button: the camera stops to save battery.
     glasses.setCamera(needed: false, by: "genio")
-    voice.chime(.off)
+    if provider == .gemini { voice.chime(.off) }
     UIApplication.shared.isIdleTimerDisabled = false
     note("GENIO off")
     // Give the chime time to play, then release the microphone. The call
@@ -189,23 +203,26 @@ final class GenioController: ObservableObject {
     }
   }
 
-  /// Gemini heard "Genio stop": let its goodbye play, then switch off.
+  /// Genio heard "Genio stop": let its goodbye play, then switch off.
   private func pauseRequestedByLive() {
+    let current = generation
     Task {
       try? await Task.sleep(for: .seconds(2.5))
-      guard active else { return }
+      guard active, generation == current else { return }
       stop()
     }
   }
 
   private func liveFailed(_ reason: String) {
     guard active else { return }
-    note("Gemini Live stopped: \(reason)")
+    note("\(provider.displayName) stopped: \(reason)")
     stop()
-    if reason.localizedCaseInsensitiveContains("key") {
-      speakFallback(.noGeminiKey)
-    } else if live.lastFailureWasAudio {
+    if live.lastFailureWasAudio {
       speakFallback(.microphoneUnavailable)
+    } else if provider == .openAI {
+      speakFallback(.openAIUnreachable)
+    } else if reason.localizedCaseInsensitiveContains("key") {
+      speakFallback(.noGeminiKey)
     } else {
       speakFallback(.unreachable)
     }
@@ -213,14 +230,14 @@ final class GenioController: ObservableObject {
 
   // MARK: - Task events
 
-  /// TaskEngine changed the task: Gemini says what needs saying, the coach
+  /// TaskEngine changed the task: Genio says what needs saying, the coach
   /// runs only while there is a step to check.
   private func taskChanged(_ event: TaskEvent) {
     guard active else { return }
     live.taskEventOccurred(event)
     switch event {
     case .finished, .cleared:
-      // Nothing left to check: the camera goes off until Gemini needs it.
+      // Nothing left to check: the camera goes off until Genio needs it.
       glasses.setCamera(needed: false, by: "genio")
     default:
       break
@@ -230,7 +247,7 @@ final class GenioController: ObservableObject {
 
   private func updateCoach() {
     let hasStep = task?.currentStep != nil && !taskEngine.paused
-    if active, hasStep, live.isActive {
+    if active, useCoach, hasStep, live.isActive {
       coach.start()
     } else {
       coach.stop()
@@ -240,10 +257,13 @@ final class GenioController: ObservableObject {
   /// The vision coach for this look: the key, and the newest stable "flash"
   /// model the key can use (looked up once, then cached).
   private func visionCoach() async -> GeminiVisionCoach? {
-    guard let key = Keychain.geminiKey, !key.isEmpty else { return nil }
+    guard active, useCoach, !Task.isCancelled,
+          let key = Keychain.geminiKey, !key.isEmpty else { return nil }
+    let current = generation
     var model = defaults.string(forKey: SettingKey.coachModelResolved) ?? ""
     if model.isEmpty {
       let models = (try? await GeminiVisionCoach.listModels(apiKey: key)) ?? []
+      guard active, current == generation, !Task.isCancelled else { return nil }
       model = GeminiVisionCoach.pickDefault(from: models) ?? GeminiVisionCoach.fallbackModel
       defaults.set(model, forKey: SettingKey.coachModelResolved)
       note("Coach model: \(model)")
@@ -254,15 +274,19 @@ final class GenioController: ObservableObject {
   /// look_closely: a sharp still from the glasses, looked at by the coach's
   /// vision model at high resolution.
   private func closeLook(_ question: String) async -> TaskTools.CloseLookResult {
+    guard active, useCoach, !Task.isCancelled else { return .failed("not available") }
+    let current = generation
     guard let image = await glasses.closeLookImage() else {
       note("Close look: no image")
       return .noImage
     }
-    guard let coach = await visionCoach() else { return .failed("no Gemini API key") }
+    guard current == generation, let coach = await visionCoach(), !Task.isCancelled,
+          current == generation else { return .failed("not available") }
     let looker = GeminiCloseLook(apiKey: coach.apiKey, model: coach.model, languageName: coach.languageName)
     note("Close look (\(image.source), \(image.data.count / 1024) KB): \(question)")
     do {
       let found = try await looker.look(image: image.data, question: question, goal: task?.goal, step: task?.currentStep)
+      guard generation == current, !Task.isCancelled else { return .failed("cancelled") }
       note("Close look: \(found.confident ? "" : "not sure, ")\(found.answer)")
       return .answer(found, source: image.source)
     } catch {
@@ -273,7 +297,7 @@ final class GenioController: ObservableObject {
 
   // MARK: - Helpers
 
-  /// A short line in the iOS voice, for when Gemini cannot speak.
+  /// A short line in the iOS voice, for when the provider cannot speak.
   private func speakFallback(_ line: VoiceLanguage.Line) {
     // Inside the standby session when the glasses are connected: it is
     // mixable, so it also works from the background (a fresh, non-mixable

@@ -55,18 +55,21 @@ final class CoachEngine {
     guard !looking, !isBusy(), let snapshot = engine.task, let step = snapshot.currentStep, !engine.paused else { return }
     looking = true
     defer { looking = false }
-    guard let coach = await makeCoach() else { return }
+    guard let coach = await makeCoach(), !Task.isCancelled else { return }
     guard case let (image, frameTime)? = await glasses.latestJPEGInBackground(maxAge: 3, maxDimension: 1024, quality: 0.7) else {
+      guard !Task.isCancelled else { return }
       // Nothing recent to look at (glasses off, camera restarting): an
       // inadequate view, which never advances anything.
       engine.observe(StepObservation(stepIndex: snapshot.current, revision: snapshot.revision, verdict: .noView,
                                      evidence: "no recent frame", source: .coach, at: Date()))
       return
     }
+    guard !Task.isCancelled else { return }
     do {
       let verdict = try await coach.coach(
         image: image, goal: snapshot.goal, steps: snapshot.steps,
         current: snapshot.current, recentRemarks: snapshot.recentRemarks)
+      guard !Task.isCancelled else { return }
       // The observation carries the revision it was made for: if the user
       // moved on meanwhile, the engine drops it as stale.
       let outcome = engine.observe(StepObservation(

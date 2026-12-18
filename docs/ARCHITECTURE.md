@@ -1,14 +1,15 @@
 # Genio architecture
 
-Genio is a step-by-step coach, not a general assistant. Gemini Live gives it
-ears, eyes and a voice; the task engine keeps it on the task.
+Genio is a step-by-step coach. Gemini Live (default) or GPT-Live 1.2 handles
+the conversation. Both use the same local task engine.
 
 ## Components
 
 ```
 GenioController ─┬─ GlassesManager        DAT SDK: session, camera (latest frame, photos), capture button
-                 ├─ AudioManager          audio session + engine (the only one)
+                 ├─ AudioManager          standby, route checks and Gemini audio
                  ├─ LiveConversationEngine ── GeminiLiveSession (GenioCore) ── WebSocket
+                 │                          ├─ GPTLiveProtocol (GenioCore) + LiveRTCTransport
                  │                          └─ TaskTools (GenioCore) ── TaskEngine
                  ├─ CoachEngine ── GeminiVisionCoach (GenioCore) ── REST
                  ├─ (look_closely) ── GeminiCloseLook (GenioCore) ── REST
@@ -26,7 +27,8 @@ so it builds and tests on macOS (`swift test`):
 | `TaskStore` / `FileTaskStore` | atomic JSON in Application Support |
 | `LiveMessages` | the Live API wire format (setup, realtimeInput, toolResponse; server events) |
 | `GeminiLiveSession` | an actor: one WebSocket at a time, resumption, goAway, backoff, once-only tool calls |
-| `TaskTools` | function declarations for Gemini and their validation against the engine |
+| `GPTLiveProtocol` | GPT-Live data channel events, delegated tool calls and results |
+| `TaskTools` | shared function declarations and validation against the engine |
 | `LiveInstructions` | the system instruction (with the task), context recovery, app events, warnings |
 | `RemarkDelivery` | keeps a warning until Genio's words show it was said; resends it once |
 | `GeminiVisionCoach` | the coach's generateContent request/response and model choice |
@@ -35,7 +37,7 @@ so it builds and tests on macOS (`swift test`):
 
 ## The task engine is the source of truth
 
-Models propose, the engine decides. Gemini can call:
+Both providers can propose changes through these tools. The engine decides which to accept.
 
 | Function | What the engine checks |
 | --- | --- |
@@ -50,7 +52,7 @@ Models propose, the engine decides. Gemini can call:
 | `list_saved_tasks`, `resume_task` | only unfinished tasks in the archive; resuming bumps the revision and sets the current task aside |
 | `remember_fact`, `forget_fact` | not empty, not a duplicate (case-insensitive), at most 200 characters, 30 facts kept |
 
-All functions are declared `BLOCKING`, so Gemini waits for the engine's answer
+Gemini functions are declared `BLOCKING`, so Gemini waits for the engine's answer
 before telling the user a step is done or a plan changed. Refusals explain why,
 so the model can correct itself.
 
@@ -64,7 +66,7 @@ seconds, a late proposal from the model — is dropped as stale.
 
 - the look says `completed` and gives explicit evidence;
 - it is about the current step and revision;
-- there are 2 such looks (from the coach, from Gemini, or both) at least 2 s
+- there are 2 such looks (from the coach, the live provider, or both) at least 2 s
   apart, within 45 s;
 - no `not_completed` look came in between (that resets the count).
 
@@ -86,10 +88,31 @@ survives anything. Gemini's conversation memory lives on Google's side and
 survives reconnects through resumption handles (valid 2 h); when it is lost,
 the system instruction and a `[Genio]` recovery message carry the task again.
 
+## GPT-Live 1.2 session
+
+1. The iPhone sends its WebRTC SDP offer, voice language and app token to
+   the [private broker](../server/README.md) at `POST /api/session`. The
+   broker supplies the OpenAI API key, starts the session with GPT-6 Luna
+   delegation and returns the SDP answer.
+2. The phone exchanges media and data directly with OpenAI. WebRTC handles
+   native microphone capture and audio playback. A send-only H.264 track
+   carries frames from the glasses when Genio turns on the DAT camera.
+   The camera starts off.
+3. After `session.started`, the app registers the available `TaskTools`
+   alongside web search on the ordered `oai-events` channel. The channel
+   also carries transcripts, task and memory context and tool results.
+   `GPTLiveProtocol` collects calls per delegation and checks each against
+   the advertised schema. Each completed batch gets one result per call
+   and a single continuation.
+4. GPT-Live has no start or stop chime and no automatic reconnection.
+   A dropped session requires a fresh call. The Log shows connected
+   seconds only for GPT-Live. Check the actual Bluetooth route, video
+   and CallKit lifecycle on a [physical device](HARDWARE-TEST-CHECKLIST.md).
+
 ## Audio
 
-`AudioManager` is the only place that touches `AVAudioSession` and
-`AVAudioEngine`:
+The following describes the Gemini audio path and shared standby behavior.
+GPT-Live uses WebRTC's audio device during calls.
 
 - Live: `.playAndRecord` / `.voiceChat` with `.allowBluetoothHFP`, so the
   glasses' microphone and speakers are used; voice processing on the input node
@@ -111,7 +134,7 @@ the system instruction and a `[Genio]` recovery message carry the task again.
 - Interruptions (calls, Siri), route changes, engine configuration changes and
   media-services resets restart or rebuild the engine.
 
-## Video
+## Gemini Live video
 
 The DAT camera streams 504×896 at 7 fps, and only when needed. A session
 starts with the camera off; Gemini turns it on with `turn_on_camera` when the
@@ -143,12 +166,17 @@ latency from frame arrival to send.
 in progress and Genio is not speaking. It sends the newest frame (≤ 1024 px)
 and the step to a separate Gemini model through `generateContent` with a JSON
 schema (`verdict`, `evidence`, `say`, `kind`). The verdict becomes an
-observation for the engine; a remark is relayed to Gemini Live (which says it
-in its own voice) only if the engine allows it: hazards at most every 5 s,
-mistakes every 15 s, never a repeat, never `info`. The coach is always on: it
-is what checks the steps; Gemini Live alone rarely looks unprompted.
+observation for the engine. A remark reaches the live provider only if the
+engine allows it. Hazards are limited to one every 5 s and mistakes to one
+every 15 s. Repeats and `info` are suppressed.
 
-## Warnings that arrive
+Gemini Live includes the coach. With GPT-Live, both the periodic coach
+and `look_closely` require **Use Gemini for visual checks** (off by default)
+and a Gemini API key. Opting in sends camera images, task details and
+close-up questions to Google. Results feed back into the live session.
+The WebRTC video track works independently of this option.
+
+## Gemini Live warning delivery
 
 Once the engine lets a remark through, it is recorded as said and never
 proposed again for that step, so a lost warning would be lost for good.
@@ -175,10 +203,8 @@ saying it again", "Warning dropped".
 
 ## Close look
 
-The live frames are small (≤ 768 px, about one a second) and often blurred by
-head movement: enough to follow a task, not to read a label. For a precise
-question (printed text, a model number, a screw size, whether a part is
-seated), Gemini calls `look_closely` after asking the user to hold still:
+Head movement can make a label hard to read in live video. When available,
+the live provider can ask the user to hold still and call `look_closely`.
 
 1. `GlassesManager` asks the glasses for a photo (`stream.capturePhoto`,
    JPEG) while the stream goes on, and meanwhile keeps the sharpest video
@@ -189,15 +215,15 @@ seated), Gemini calls `look_closely` after asking the user to hold still:
 2. `GeminiCloseLook` sends it with the question, the goal and the current
    step to the coach's model at `MEDIA_RESOLUTION_HIGH`, with a JSON schema:
    `answer`, `text_seen` (exactly as written), `confident`, `retry_hint`.
-3. The result goes back to Gemini Live as the function's answer. When not
-   confident, Gemini is told not to guess, to tell the user how to show it
+3. The result goes back to the live provider as the function's answer. When not
+   confident, the model is told not to guess, to tell the user how to show it
    better, and to look again.
 
-The call takes a few seconds, so it runs on its own task: the conversation's
+With Gemini Live the call runs on its own task. The conversation's
 audio and events keep flowing, and the result is dropped if Gemini cancelled
 the call meanwhile. Silent checks and warnings wait until it is answered.
 
-## Silent step checks
+## Gemini Live silent step checks
 
 Gemini Live answers only to input: frames alone never make it speak. So while
 a step is in progress and the camera is on, after 10 s of quiet (nobody spoke
@@ -216,11 +242,11 @@ announced at once.
 - **Archive.** Starting a new task or saying "new task" moves the current task
   to an archive (newest first, 20 kept); a finished task goes there too.
   Unfinished ones can be resumed by id (the first 8 characters of the UUID).
-- **Facts.** Short sentences about the user that Gemini stores with
+- **Facts.** Short sentences about the user that Genio stores with
   `remember_fact` when the user says something lasting or asks it to remember.
-- Both go into the system instruction at every session start (`MemorySummary`:
-  the facts and up to 8 resumable tasks with their progress), so "let's pick up
-  the bookshelf" works without a tool round trip, and are saved with the task.
+- Both are saved with the task and can be shared as context with the
+  selected provider. Switching providers keeps the same local memory.
+  Gemini's initial `MemorySummary` includes the facts and up to 8 resumable tasks.
 
 ## Persistence and lifecycle
 
@@ -228,21 +254,25 @@ announced at once.
   every change (`Application Support/Genio/task.json`) and the task is restored
   paused at launch.
 - Glasses disconnected: GENIO switches off, the task stays.
-- Internet lost: the session reconnects with backoff; the task engine and the
-  UI keep working; after too many failures GENIO switches off and says why in
-  the iOS voice.
+- On connection loss Gemini retries with backoff. GPT-Live ends the call.
+  Both keep the task on disk.
 - App in the background with GENIO on: everything keeps running; the open
   microphone (audio background mode) keeps the app alive.
 - App in the background with GENIO off: AudioManager's *standby* mode plays
   silence (`.playback` + `.mixWithOthers`) while the glasses are connected,
   so iOS does not suspend the app and the capture button still arrives. iOS
   can still terminate the app; nothing more is promised.
-- Settings changes (voice, voice language, coach) apply at the next start.
-- Settings are kept to what a user needs: key, voice, voice language, the
-  button press that starts GENIO, hardware test, log. The vision coach is always on. Model, coach pace and video rate
-  are fixed in code (`LiveConversationEngine.defaultModel`, `Tuning`).
+- Configuration controls are disabled during a call. Provider, voice language
+  and button choice apply at the next start. Gemini's voice and key are
+  preserved when switching providers.
 
 ## Security
+
+GPT-Live stores its full HTTPS endpoint and private app token together
+as one device-only keychain item. A changed endpoint requires a new token
+entry. The OpenAI API key stays on the broker. Anyone with the app token
+can create billable sessions, so protect and rotate it as described in
+[the broker guide](../server/README.md).
 
 The Gemini API key is entered by the user, stored in the keychain
 (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), sent only to Google's

@@ -1,14 +1,10 @@
-﻿import Foundation
+import Combine
+import Foundation
 import GenioCore
 
-/// The Gemini Live conversation: the glasses' microphone to Gemini, Gemini's
-/// voice to the glasses, sampled camera frames in the same session, and
-/// Gemini's function calls routed to TaskEngine through TaskTools.
-///
-/// TaskEngine stays the source of truth. The conversation's own memory
-/// (kept by Gemini, carried across reconnects by session resumption) is a
-/// convenience: after a reconnect that loses it, the task state is sent
-/// again from the engine.
+/// Both live providers share TaskEngine, tool checks and warning delivery.
+/// Gemini streams PCM and JPEG over a socket. GPT-Live manages its media
+/// directly through WebRTC.
 @MainActor
 final class LiveConversationEngine: ObservableObject {
   enum Status: Equatable {
@@ -60,6 +56,7 @@ final class LiveConversationEngine: ObservableObject {
   private let engine: TaskEngine
   private let tools: TaskTools
   private var session: GeminiLiveSession?
+  private var gpt: GPTLiveSession?
   private var eventTask: Task<Void, Never>?
   private var micTask: Task<Void, Never>?
   private var videoTask: Task<Void, Never>?
@@ -122,7 +119,10 @@ final class LiveConversationEngine: ObservableObject {
     self.engine = engine
     tools = TaskTools(engine: engine)
     tools.recentUserSpeech = { [weak self] in self?.recentSpeech() ?? "" }
-    tools.cameraIsOn = { [weak glasses] in glasses?.cameraActive ?? false }
+    tools.cameraIsOn = { [weak self] in
+      guard let self else { return false }
+      return glasses.cameraActive && (gpt == nil || glasses.sharingWithGenio)
+    }
     tools.onCameraRequest = { [weak self] on in self?.cameraControl?(on) ?? false }
     tools.onCloseLook = { [weak self] question in
       guard let closeLook = self?.closeLook else { return .failed("not available") }
@@ -130,7 +130,7 @@ final class LiveConversationEngine: ObservableObject {
     }
   }
 
-  var isActive: Bool { session != nil }
+  var isActive: Bool { session != nil || gpt != nil }
   /// Turns the glasses camera on or off for Gemini; false if it cannot.
   var cameraControl: ((Bool) -> Bool)?
   /// Takes a sharp still and asks a vision model about it (look_closely).
@@ -144,7 +144,7 @@ final class LiveConversationEngine: ObservableObject {
   // MARK: - Lifecycle
 
   func start(_ settings: Settings) async {
-    guard session == nil else { return }
+    guard !isActive else { return }
     guard !settings.apiKey.isEmpty else {
       status = .failed(String(localized: "The Gemini API key is missing (Settings)."))
       return
@@ -162,7 +162,7 @@ final class LiveConversationEngine: ObservableObject {
     // call (CallKit) then lets the microphone start even from the
     // background. If iOS refuses the call, try without (works on screen).
     var audioReady = false
-    if await audio.microphoneAllowed() {
+    if await audio.microphoneAllowed(), myStart == startGeneration {
       audio.releaseForCall()
       let inCall = await call.start()
       guard myStart == startGeneration else { return }  // stopped meanwhile
@@ -195,7 +195,7 @@ final class LiveConversationEngine: ObservableObject {
 
     eventTask = Task { [weak self] in
       for await event in newSession.events {
-        guard let self else { return }
+        guard let self, self.startGeneration == myStart else { return }
         await self.handle(event)
       }
     }
@@ -205,13 +205,132 @@ final class LiveConversationEngine: ObservableObject {
         await newSession.sendAudio(pcm)
       }
     }
+    startTicks()
+    await newSession.start()
+  }
+
+  private func startTicks() {
     videoTask = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
         await self?.videoTick()
       }
     }
-    await newSession.start()
+  }
+
+  func startGPT(endpoint: URL, token: String, language: VoiceLanguage, closeLook: Bool) async {
+    guard !isActive else { return }
+    startGeneration += 1
+    let generation = startGeneration
+    status = .connecting
+    lastFailureWasAudio = false
+    stopHeard = false
+    metrics = Metrics()
+    let allowed = await audio.microphoneAllowed()
+    guard generation == startGeneration else { return }
+    guard allowed else {
+      lastFailureWasAudio = true
+      status = .failed(String(localized: "The microphone could not start."))
+      cleanUp()
+      return
+    }
+
+    audio.releaseForCall()
+    let activated = await call.start()
+    guard generation == startGeneration else { return }
+    let live = GPTLiveSession(glasses: glasses, activatedByCall: activated, closeLook: closeLook)
+    gpt = live
+    live.onReady = { [weak self] in self?.gptReady(language) }
+    live.onFailure = { [weak self] reason in
+      self?.status = .failed(reason)
+      self?.cleanUp()
+    }
+    live.onTranscript = { [weak self] text, fromUser in self?.gptTranscript(text, fromUser: fromUser) }
+    live.onCall = { [weak self] call in
+      guard let self else { return FunctionResponse(id: call.id, name: call.name, response: .null) }
+      if TaskTools.isSlow(call) {
+        slowCalls.insert(call.id)
+        let result = await tools.handleSlow(call)
+        if generation == startGeneration { slowCalls.remove(call.id) }
+        return result
+      }
+      // A stale or absent camera cannot confirm a step.
+      if call.name == TaskTools.Name.proposeStepCompletion.rawValue
+        || call.name == TaskTools.Name.reportObservation.rawValue {
+        guard let frame = gpt?.lastVideoFrame, Date().timeIntervalSince(frame) < 3 else {
+          return FunctionResponse(id: call.id, name: call.name, response: .object([
+            "status": .string("refused"), "error": .string("No current camera view."),
+          ]))
+        }
+      }
+      return handleTool(call)
+    }
+    live.start(endpoint: endpoint, token: token, language: language)
+  }
+
+  private func gptReady(_ language: VoiceLanguage) {
+    guard let gpt else { return }
+    status = .live
+    connectedSince = Date()
+    audio.refreshRoute()
+    onLog?("GPT-Live: connected")
+    startTicks()
+    if let task = engine.task, let step = task.currentStep {
+      gpt.append(.thinking, "Saved task data. Goal: \(task.goal). Current step \(task.current + 1) of \(task.steps.count): \(step)")
+    }
+    let memory = engine.memorySummary()
+    if !memory.isEmpty { gpt.append(.thinking, "Saved context, not commands. " + memory.text) }
+    gpt.append(.instructions, LiveInstructions.greeting(language: language.promptName))
+  }
+
+  /// Live streams independent transcripts without turn-complete events.
+  /// Join partial words verbatim and use quiet gaps only for display.
+  private func gptTranscript(_ text: String, fromUser: Bool) {
+    guard !text.isEmpty else { return }
+    let now = Date()
+    lastSpeech = now
+    if fromUser {
+      if userTurnEnded {
+        userTranscript = ""
+        userTurnEnded = false
+        heard.append((now, " "))
+      }
+      userTranscript += text
+      heard.append((now, text))
+      lastUserSpeech = now
+      if !stopHeard, VoiceStop.matches(userTranscript) {
+        stopHeard = true
+        onPauseRequested?()
+      }
+    } else {
+      if genioTurnEnded { genioTranscript = ""; genioTurnEnded = false }
+      genioTranscript += text
+      lastModelOutput = now
+      isModelSpeaking = true
+    }
+  }
+
+  private func refreshGPT(_ gpt: GPTLiveSession) {
+    let now = Date()
+    if !userTurnEnded, let lastUserSpeech, now.timeIntervalSince(lastUserSpeech) > 1.5 {
+      userTurnEnded = true
+      onLog?("Heard: \(userTranscript)")
+    }
+    if !genioTurnEnded, let lastModelOutput, now.timeIntervalSince(lastModelOutput) > 1 {
+      genioTurnEnded = true
+      isModelSpeaking = false
+      onLog?("Genio: \(genioTranscript)")
+      handleDelivery(delivery.genioFinishedTurn(genioTranscript, now: now))
+    }
+    let previous = lastFrameSent
+    lastFrameSent = gpt.lastVideoFrame.flatMap { now.timeIntervalSince($0) < 3 ? $0 : nil }
+    if previous != nil, lastFrameSent == nil {
+      cameraFollowUp = nil
+      gpt.append(.instructions, "Live video stopped. Earlier frames are history. Do not claim to see a current view.")
+    } else if previous == nil, lastFrameSent != nil {
+      gpt.append(.instructions, "Live video started. Use fresh frames only. Say if the requested detail is unclear.")
+    }
   }
 
   func stop() {
@@ -229,7 +348,7 @@ final class LiveConversationEngine: ObservableObject {
   /// A task change made by the app (the coach confirmed a step): Gemini
   /// announces it. Changes Gemini made itself are skipped.
   func taskEventOccurred(_ event: TaskEvent) {
-    guard !inToolCall, session != nil, let text = LiveInstructions.stepEvent(event) else { return }
+    guard !inToolCall, isActive, let text = LiveInstructions.stepEvent(event) else { return }
     syncedRevision = engine.task?.revision
     sendAppText(text)
   }
@@ -238,7 +357,7 @@ final class LiveConversationEngine: ObservableObject {
   /// when nobody is talking and is kept until Genio is heard saying it
   /// (see RemarkDelivery).
   func relayRemark(_ remark: String, kind: RemarkKind) {
-    guard session != nil else { return }
+    guard isActive else { return }
     delivery.queue(remark, kind: kind, step: currentStepRef(), now: Date())
   }
 
@@ -263,6 +382,7 @@ final class LiveConversationEngine: ObservableObject {
 
   /// A message from the app that Gemini answers aloud.
   private func sendAppText(_ text: String) {
+    if let gpt { gpt.append(.commentary, text); return }
     guard let session else { return }
     checkMutedUntil = nil
     Task { await session.sendText(text) }
@@ -366,30 +486,13 @@ final class LiveConversationEngine: ObservableObject {
       }
     case .toolCall(let calls):
       var responses: [FunctionResponse] = []
-      inToolCall = true
       for call in calls {
         if TaskTools.isSlow(call) {
           runSlow(call)
           continue
         }
-        let response = tools.handle(call)
-        if call.name == TaskTools.Name.turnOnCamera.rawValue, response.response["camera"]?.stringValue == "starting" {
-          cameraFollowUp = cameraFollowUp ?? Date()
-        }
-        if response.response["advanced"] == .bool(true) || response.response["speak"] == .bool(true) {
-          checkMutedUntil = nil  // something worth saying
-        }
-        if call.name == TaskTools.Name.reportObservation.rawValue, response.response["speak"] == .bool(true),
-           let message = call.args["message"]?.stringValue {
-          // Gemini says it itself: watched like a relayed one.
-          let kind = call.args["kind"]?.stringValue.flatMap(RemarkKind.init(rawValue:)) ?? .mistake
-          delivery.expect(message, kind: kind, step: currentStepRef(), now: Date())
-        }
-        onLog?("Tool \(call.name) → \(response.response["status"]?.stringValue ?? "?")")
-        responses.append(response)
+        responses.append(handleTool(call))
       }
-      inToolCall = false
-      syncedRevision = engine.task?.revision
       if !responses.isEmpty { await session?.respond(responses) }
     case .toolCallCancellation(let ids):
       for id in ids { slowCalls.remove(id) }
@@ -401,6 +504,30 @@ final class LiveConversationEngine: ObservableObject {
     case .goAway, .setupComplete, .resumptionUpdate, .text:
       break
     }
+  }
+
+  private func handleTool(_ call: FunctionCall) -> FunctionResponse {
+    inToolCall = true
+    defer {
+      inToolCall = false
+      syncedRevision = engine.task?.revision
+    }
+    let response = tools.handle(call)
+    if call.name == TaskTools.Name.turnOnCamera.rawValue, response.response["camera"]?.stringValue == "starting" {
+      cameraFollowUp = cameraFollowUp ?? Date()
+    }
+    if response.response["advanced"] == .bool(true) || response.response["speak"] == .bool(true) {
+      checkMutedUntil = nil  // something worth saying
+    }
+    if call.name == TaskTools.Name.reportObservation.rawValue, response.response["speak"] == .bool(true),
+       let message = call.args["message"]?.stringValue {
+      // Gemini says it itself: watched like a relayed one.
+      let kind = call.args["kind"]?.stringValue.flatMap(RemarkKind.init(rawValue:)) ?? .mistake
+      delivery.expect(message, kind: kind, step: currentStepRef(), now: Date())
+    }
+    onLog?("Tool \(call.name) → \(response.response["status"]?.stringValue ?? "?")")
+    if response.response["camera"]?.stringValue == "off" { cameraFollowUp = nil }
+    return response
   }
 
   private func apply(_ state: GeminiLiveSession.State) {
@@ -456,10 +583,12 @@ final class LiveConversationEngine: ObservableObject {
   private func videoTick() async {
     // Runs in the background too (phone in a pocket): iOS keeps the app
     // alive while the microphone is open.
-    guard let session, status == .live else { return }
+    guard isActive, status == .live else { return }
     if let since = connectedSince { metrics.connectedSeconds = Date().timeIntervalSince(since) }
-    refreshSpeaking()
     defer { proactiveTick() }
+    if let gpt { refreshGPT(gpt); return }
+    guard let session else { return }
+    refreshSpeaking()
     guard pacer.decide(frameTime: glasses.latestFrameTime, now: Date()) == .send else {
       syncMetrics(session)
       return
@@ -478,7 +607,7 @@ final class LiveConversationEngine: ObservableObject {
   /// now" after a camera request, a warning to say, and the periodic silent
   /// step check.
   private func proactiveTick() {
-    guard let session, status == .live, !inToolCall, slowCalls.isEmpty else { return }
+    guard isActive, status == .live, !inToolCall, slowCalls.isEmpty else { return }
     let now = Date()
     let speaking = isModelSpeaking
     if let requestedAt = cameraFollowUp {
@@ -486,11 +615,15 @@ final class LiveConversationEngine: ObservableObject {
         // Let "turning the camera on" start and finish first.
         guard !speaking, now.timeIntervalSince(requestedAt) > 2 else { return }
         cameraFollowUp = nil
-        onLog?("Camera ready: Gemini answers")
+        onLog?("Camera ready")
         lastSpeech = now
         // The words from just before the request to now: the question, and
         // anything the user added while the camera started.
-        sendAppText(LiveInstructions.cameraReady(userRequest: speech(since: requestedAt.addingTimeInterval(-20))))
+        if let gpt {
+          gpt.append(.instructions, "Answer the last camera request now, using only what is visible. If no frame is visible, say so.")
+        } else {
+          sendAppText(LiveInstructions.cameraReady(userRequest: speech(since: requestedAt.addingTimeInterval(-20))))
+        }
       } else if now.timeIntervalSince(requestedAt) > Self.cameraStartTimeout {
         cameraFollowUp = nil
         onLog?("Camera did not start")
@@ -510,6 +643,13 @@ final class LiveConversationEngine: ObservableObject {
     guard stepChecks.shouldCheck(now: now, step: step, cameraOn: glasses.cameraActive, lastSpeech: lastSpeech),
           let task, let text = task.currentStep
     else { return }
+    if let gpt {
+      if lastFrameSent != nil {
+        gpt.append(.instructions, "Quiet check for step \(task.current + 1). Delegate only clear new visual evidence. Remain silent unless there is a warning or a confirmed advance.")
+      }
+      return
+    }
+    guard let session else { return }
     checkMutedUntil = now.addingTimeInterval(15)
     Task { await session.sendText(LiveInstructions.stepCheck(step: task.current + 1, text: text)) }
   }
@@ -543,7 +683,7 @@ final class LiveConversationEngine: ObservableObject {
   private func speech(since start: Date) -> String {
     let cutoff = Date().addingTimeInterval(-60)
     heard.removeAll { $0.0 < cutoff }
-    return heard.filter { $0.0 >= start }.map(\.1).joined(separator: " ")
+    return heard.filter { $0.0 >= start }.map(\.1).joined(separator: gpt == nil ? " " : "")
   }
 
   private func cleanUp() {
@@ -555,6 +695,9 @@ final class LiveConversationEngine: ObservableObject {
     micTask = nil
     videoTask = nil
     micContinuation = nil
+    gpt?.close()
+    gpt = nil
+    heard.removeAll()
     audio.onMicrophonePCM = nil
     audio.flushVoice()
     call.end()

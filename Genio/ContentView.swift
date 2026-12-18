@@ -5,7 +5,9 @@ struct ContentView: View {
   @ObservedObject var genio: GenioController
   @ObservedObject var glasses: GlassesManager
   @ObservedObject var live: LiveConversationEngine
+  @AppStorage(LiveProvider.selectionKey) private var provider = LiveProvider.gemini
   @State private var showSettings = false
+  @State private var configured = false
 
   private var glassesReady: Bool { glasses.status == .connected }
 
@@ -22,8 +24,13 @@ struct ContentView: View {
         VStack(spacing: 20) {
           // Title and settings on one line, centred on each other.
           HStack(alignment: .center) {
-            Text(verbatim: "Genio")
-              .font(.largeTitle.bold())
+            VStack(alignment: .leading, spacing: 2) {
+              Text(verbatim: "Genio")
+                .font(.largeTitle.bold())
+              Text(verbatim: provider.displayName)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
             Spacer()
             Button {
               showSettings = true
@@ -36,22 +43,31 @@ struct ContentView: View {
             .accessibilityLabel(Text("Settings"))
           }
 
-          GenioOrb(active: genio.active, thinking: connecting, available: glassesReady || genio.active) {
-            genio.toggle()
+          GenioOrb(active: genio.active, thinking: connecting, available: glassesReady || genio.active,
+                   needsSetup: !configured) {
+            if genio.active || configured {
+              genio.toggle()
+            } else {
+              showSettings = true
+            }
           }
           .padding(.top, 4)
 
           Group {
             if genio.active, case .reconnecting = live.status {
-              Text("Connection lost: reconnecting to Gemini. The task is safe.")
+              Text("Reconnecting to \(provider.displayName)… Your task is saved.")
             } else if genio.active, live.status == .connecting {
-              Text("Connecting to Gemini…")
+              Text("Connecting to \(provider.displayName)…")
             } else if genio.active {
               Text("Genio is listening. Say \"Genio stop\" to switch off.")
             } else if !glassesReady {
               Text("Connect the glasses first: GENIO needs their camera, button and microphone.")
-            } else if (Keychain.geminiKey ?? "").isEmpty {
-              Text("Add your Gemini API key in Settings, then press the button on your glasses.")
+            } else if !configured {
+              if provider == .openAI {
+                Text("Set the GPT-Live server and access token in Settings.")
+              } else {
+                Text("Add your Gemini API key in Settings, then press the button on your glasses.")
+              }
             } else {
               Text("Press the button on your glasses or tap here.")
             }
@@ -61,7 +77,7 @@ struct ContentView: View {
           .multilineTextAlignment(.center)
           .padding(.horizontal, 12)
 
-          GlassesCard(glasses: glasses, audio: genio.audio, liveActive: genio.active)
+          GlassesCard(glasses: glasses, audio: genio.audio, liveActive: genio.active && live.status == .live)
 
           if let task = genio.task {
             TaskCard(task: task, paused: genio.taskEngine.paused && !genio.active)
@@ -77,7 +93,8 @@ struct ContentView: View {
       .onChange(of: glasses.status) { _, status in
         if status != .connected && genio.active { genio.stop() }
       }
-      .sheet(isPresented: $showSettings) {
+      .onAppear { configured = provider.isConfigured }
+      .sheet(isPresented: $showSettings, onDismiss: { configured = provider.isConfigured }) {
         SettingsView(genio: genio, glasses: glasses, live: live)
       }
     }
@@ -92,6 +109,7 @@ struct GenioOrb: View {
   /// False while the glasses are not connected: the orb is greyed out and
   /// does nothing.
   let available: Bool
+  let needsSetup: Bool
   let action: () -> Void
 
   private var colors: [Color] {
@@ -122,7 +140,7 @@ struct GenioOrb: View {
           Text(verbatim: "GENIO")
             .font(.system(size: 22, weight: .heavy, design: .rounded))
             .tracking(3)
-          (active ? Text("on") : (available ? Text("paused") : Text("glasses not connected")))
+          status
             .font(.caption.weight(.medium))
             .opacity(0.8)
         }
@@ -136,7 +154,13 @@ struct GenioOrb: View {
     .sensoryFeedback(.impact(weight: .medium), trigger: active)
     .accessibilityLabel(
       active ? Text("GENIO is on. Tap to stop")
-        : (available ? Text("Start GENIO") : Text("GENIO: connect the glasses first")))
+        : (available ? (needsSetup ? Text("Set up") : Text("Start GENIO")) : Text("GENIO: connect the glasses first")))
+  }
+
+  private var status: Text {
+    if active { return Text("on") }
+    if !available { return Text("glasses not connected") }
+    return needsSetup ? Text("Set up") : Text("paused")
   }
 }
 
@@ -163,8 +187,8 @@ struct GlassesCard: View {
         StatusPill(title: "Button", systemImage: "button.programmable", isOn: glasses.buttonReady)
         StatusPill(title: "Microphone", systemImage: "mic.fill", isOn: liveActive && audio.micIsGlasses)
       }
-      if liveActive, !audio.micIsGlasses, audio.mode == .live {
-        Text("Gemini is hearing the phone's microphone, not the glasses: \(audio.route.input)")
+      if liveActive, !audio.micIsGlasses {
+        Text("Genio is using the phone microphone (\(audio.route.input)). Check the Bluetooth connection to your glasses.")
           .font(.footnote)
           .foregroundStyle(Color.orange)
       }

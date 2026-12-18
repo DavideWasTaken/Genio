@@ -69,6 +69,7 @@ final class GlassesManager: ObservableObject {
   /// The photo a close look asked for (see closeLookImage).
   private let photoBox = PhotoBox()
   /// Who needs the camera now ("genio", "test"); empty: it is paused.
+  var sharingWithGenio: Bool { genioCameraSince != nil }
   var testingCamera: Bool { cameraUsers.contains("test") }
   private var cameraUsers: Set<String> = []
   /// The current Inputs reached `.active` at least once.

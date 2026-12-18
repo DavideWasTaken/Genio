@@ -31,6 +31,16 @@
         }
       }
     },
+    "%lld s": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld s"
+          }
+        }
+      }
+    },
     "Add your Gemini API key in Settings, then press the button on your glasses.": {
       "localizations": {
         "it": {
@@ -171,12 +181,12 @@
         }
       }
     },
-    "Connecting to Gemini…": {
+    "Connecting to %@…": {
       "localizations": {
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mi collego a Gemini…"
+            "value": "Connessione a %@…"
           }
         }
       }
@@ -201,22 +211,22 @@
         }
       }
     },
-    "Connection lost: reconnecting to Gemini. The task is safe.": {
-      "localizations": {
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connessione persa: mi ricollego a Gemini. Il compito è al sicuro."
-          }
-        }
-      }
-    },
     "Copy": {
       "localizations": {
         "it": {
           "stringUnit": {
             "state": "translated",
             "value": "Copia"
+          }
+        }
+      }
+    },
+    "Could not update the keychain. Try again.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile aggiornare il portachiavi. Riprova."
           }
         }
       }
@@ -247,6 +257,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Doppia"
+          }
+        }
+      }
+    },
+    "End the call to change settings.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Termina la chiamata per modificare le impostazioni."
+          }
+        }
+      }
+    },
+    "Enter a Gemini API key from aistudio.google.com.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inserisci una chiave API di Gemini da aistudio.google.com."
+          }
+        }
+      }
+    },
+    "Enter the private token from your server (at least 32 characters). Never enter an OpenAI API key. Genio saves the token in this iPhone’s keychain.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inserisci il token privato del tuo server (almeno 32 caratteri). Non inserire mai la chiave API di OpenAI. Genio salva il token nel portachiavi di questo iPhone."
           }
         }
       }
@@ -291,22 +331,32 @@
         }
       }
     },
+    "GPT-Live connection ended.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La connessione a GPT-Live è terminata."
+          }
+        }
+      }
+    },
+    "GPT-Live could not connect. Check the server and access token.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connessione a GPT-Live non riuscita. Controlla il server e il token di accesso."
+          }
+        }
+      }
+    },
     "Gemini API key": {
       "localizations": {
         "it": {
           "stringUnit": {
             "state": "translated",
             "value": "Chiave API di Gemini"
-          }
-        }
-      }
-    },
-    "Gemini is hearing the phone's microphone, not the glasses: %@": {
-      "localizations": {
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemini sente il microfono del telefono, non quello degli occhiali: %@"
           }
         }
       }
@@ -327,6 +377,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Genio ti ascolta. Di' \"Genio stop\" per spegnerlo."
+          }
+        }
+      }
+    },
+    "Genio is using the phone microphone (%@). Check the Bluetooth connection to your glasses.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Genio sta usando il microfono del telefono (%@). Controlla la connessione Bluetooth degli occhiali."
           }
         }
       }
@@ -407,6 +467,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Attivo"
+          }
+        }
+      }
+    },
+    "Live provider": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Servizio in tempo reale"
           }
         }
       }
@@ -501,6 +571,16 @@
         }
       }
     },
+    "OK": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
     "Off": {
       "localizations": {
         "it": {
@@ -531,12 +611,82 @@
         }
       }
     },
+    "Private app token": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token privato dell’app"
+          }
+        }
+      }
+    },
     "Reconnecting (%lld)…": {
       "localizations": {
         "it": {
           "stringUnit": {
             "state": "translated",
             "value": "Riconnessione (%lld)…"
+          }
+        }
+      }
+    },
+    "Reconnecting to %@… Your task is saved.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mi ricollego a %@… Il tuo compito è stato salvato."
+          }
+        }
+      }
+    },
+    "Remove": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rimuovi"
+          }
+        }
+      }
+    },
+    "Remove saved credentials": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rimuovi le credenziali salvate"
+          }
+        }
+      }
+    },
+    "Remove saved credentials?": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vuoi rimuovere le credenziali salvate?"
+          }
+        }
+      }
+    },
+    "Save": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salva"
+          }
+        }
+      }
+    },
+    "Server URL": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL del server"
           }
         }
       }
@@ -561,6 +711,36 @@
         }
       }
     },
+    "Session server": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server di sessione"
+          }
+        }
+      }
+    },
+    "Set the GPT-Live server and access token in Settings.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configura il server e il token di accesso di GPT-Live nelle impostazioni."
+          }
+        }
+      }
+    },
+    "Set up": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configura"
+          }
+        }
+      }
+    },
     "Settings": {
       "localizations": {
         "it": {
@@ -581,12 +761,12 @@
         }
       }
     },
-    "Speak: the bar should move. You should hear a chime on the glasses. This uses the same two-way Bluetooth audio as Gemini Live.": {
+    "Speak and watch the bar move. You should hear a chime on the glasses. This uses the same two-way Bluetooth audio as a live call.": {
       "localizations": {
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Parla: la barra deve muoversi. Dovresti sentire un suono negli occhiali. Usa lo stesso audio Bluetooth bidirezionale di Gemini Live."
+            "value": "Parla e verifica che la barra si muova. Dovresti sentire un suono negli occhiali. La prova usa lo stesso audio Bluetooth bidirezionale di una chiamata."
           }
         }
       }
@@ -731,12 +911,52 @@
         }
       }
     },
+    "The server starts the session. Audio, task details and relevant saved memories go directly to OpenAI. When the camera is on, OpenAI also receives images from your glasses.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il server avvia la sessione. Genio invia direttamente a OpenAI l’audio, i dettagli del compito e i ricordi salvati pertinenti. Quando la fotocamera è attiva, OpenAI riceve anche le immagini dagli occhiali."
+          }
+        }
+      }
+    },
     "Update the glasses software": {
       "localizations": {
         "it": {
           "stringUnit": {
             "state": "translated",
             "value": "Aggiorna il software degli occhiali"
+          }
+        }
+      }
+    },
+    "Use Gemini for visual checks": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa Gemini per le verifiche visive"
+          }
+        }
+      }
+    },
+    "Use the full HTTPS address ending in /api/session. If you change it, enter the token again.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa l’indirizzo HTTPS completo che termina con /api/session. Se lo cambi, reinserisci il token."
+          }
+        }
+      }
+    },
+    "Visual checks need a Gemini key. GPT-Live works without one.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le verifiche visive richiedono una chiave di Gemini. GPT-Live funziona anche senza."
           }
         }
       }
@@ -767,6 +987,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "In attesa degli occhiali"
+          }
+        }
+      }
+    },
+    "When enabled, Genio also sends camera images and task details to Google Gemini to check progress and take a closer look. It uses your saved Gemini key.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se attivi questa opzione, Genio usa la chiave di Gemini salvata per inviare anche a Google Gemini le immagini della fotocamera e i dettagli del compito. Gemini controlla i progressi ed esamina i particolari."
           }
         }
       }
