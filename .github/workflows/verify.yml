@@ -15,6 +15,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test session broker
+        run: node --test server/broker.test.mjs
       - name: Test GenioCore
         run: |
           xcodebuild -version
