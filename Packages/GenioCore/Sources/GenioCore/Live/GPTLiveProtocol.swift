@@ -4,9 +4,9 @@ import Foundation
 /// and video use WebRTC tracks. The broker has already started the session.
 public struct GPTLiveProtocol {
   public enum Event: Equatable {
-    case started, ready, closed, error
+    case started, ready, closed, error, toolConfigurationError
     case input(String), output(String)
-    case tools([FunctionCall])
+    case tools(delegation: String, [FunctionCall])
   }
 
   public enum Context: String {
@@ -96,7 +96,13 @@ public struct GPTLiveProtocol {
     case "session.input_transcript.delta": return (json["delta"] as? String).map(Event.input)
     case "session.output_transcript.delta": return (json["delta"] as? String).map(Event.output)
     case "session.closed": return .closed
-    case "error": return .error
+    case "error":
+      let error = json["error"] as? [String: Any]
+      if error?["code"] as? String == "responses_validation_failed"
+        || error?["client_event_id"] as? String == Self.updateID {
+        return .toolConfigurationError
+      }
+      return .error
     case "response.event":
       guard let delegation = json["delegation_id"] as? String, !delegation.isEmpty,
             let event = json["event"] as? [String: Any] else { return nil }
@@ -128,7 +134,7 @@ public struct GPTLiveProtocol {
       guard let id, pending[delegation]?.id == id,
             let response = pending.removeValue(forKey: delegation),
             event["type"] as? String == "response.completed", !response.calls.isEmpty else { return nil }
-      return .tools(response.calls)
+      return .tools(delegation: delegation, response.calls)
     default: break
     }
     return nil

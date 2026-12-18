@@ -33,7 +33,7 @@ final class GPTLiveProtocolTests: XCTestCase {
     XCTAssertEqual(wire.receive(Data(#"{"type":"session.updated","client_event_id":"genio_tools"}"#.utf8)), .ready)
     XCTAssertEqual(wire.receive(Data(#"{"type":"session.input_transcript.delta","delta":" fatto"}"#.utf8)), .input(" fatto"))
     XCTAssertEqual(wire.receive(Data(#"{"type":"session.output_transcript.delta","delta":"Bene"}"#.utf8)), .output("Bene"))
-    XCTAssertEqual(wire.receive(Data(#"{"type":"error","error":{"code":"responses_validation_failed"}}"#.utf8)), .error)
+    XCTAssertEqual(wire.receive(Data(#"{"type":"error","error":{"code":"responses_validation_failed"}}"#.utf8)), .toolConfigurationError)
     XCTAssertEqual(wire.receive(Data(#"{"type":"session.closed"}"#.utf8)), .closed)
     XCTAssertEqual(try decode(GPTLiveProtocol.close())["type"], .string("session.close"))
   }
@@ -58,7 +58,7 @@ final class GPTLiveProtocolTests: XCTestCase {
     XCTAssertNil(try feed("b", "cancelled", "r2"))
     XCTAssertNil(try feed("b", "completed", "r2"))
     XCTAssertNil(try feed("a", "completed", "stale"))
-    XCTAssertEqual(try feed("a", "completed", "r1"), .tools([
+    XCTAssertEqual(try feed("a", "completed", "r1"), .tools(delegation: "a", [
       FunctionCall(id: "c1", name: "get_task_state", args: .object([:])),
     ]))
     XCTAssertNil(try feed("a", "completed", "r1"))

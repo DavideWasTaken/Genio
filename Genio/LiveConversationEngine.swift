@@ -239,12 +239,23 @@ final class LiveConversationEngine: ObservableObject {
     audio.releaseForCall()
     let activated = await call.start()
     guard generation == startGeneration else { return }
-    let live = GPTLiveSession(glasses: glasses, activatedByCall: activated, closeLook: closeLook)
+    let transport = LiveRTCTransport(glasses: glasses)
+    transport.activatedByCall = activated
+    let live = GPTLiveSession(transport: transport, closeLook: closeLook)
     gpt = live
     live.onReady = { [weak self] in self?.gptReady(language) }
     live.onFailure = { [weak self] reason in
-      self?.status = .failed(reason)
+      let message = reason == .ended ? String(localized: "GPT-Live connection ended.")
+        : String(localized: "GPT-Live could not connect. Check the server and access token.")
+      self?.status = .failed(message)
       self?.cleanUp()
+    }
+    live.onInterruption = { [weak self] in
+      guard let self else { return }
+      onLog?("GPT-Live: interrupted speech or command rejected")
+      isModelSpeaking = false
+      genioTurnEnded = true
+      handleDelivery(delivery.genioInterrupted(now: Date()))
     }
     live.onTranscript = { [weak self] text, fromUser in self?.gptTranscript(text, fromUser: fromUser) }
     live.onCall = { [weak self] call in
@@ -255,18 +266,11 @@ final class LiveConversationEngine: ObservableObject {
         if generation == startGeneration { slowCalls.remove(call.id) }
         return result
       }
-      // A stale or absent camera cannot confirm a step.
-      if call.name == TaskTools.Name.proposeStepCompletion.rawValue
-        || call.name == TaskTools.Name.reportObservation.rawValue {
-        guard let frame = gpt?.lastVideoFrame, Date().timeIntervalSince(frame) < 3 else {
-          return FunctionResponse(id: call.id, name: call.name, response: .object([
-            "status": .string("refused"), "error": .string("No current camera view."),
-          ]))
-        }
-      }
       return handleTool(call)
     }
-    live.start(endpoint: endpoint, token: token, language: language)
+    live.start { offer in
+      try await GPTLiveBroker.answer(offer, language: language, endpoint: endpoint, token: token)
+    }
   }
 
   private func gptReady(_ language: VoiceLanguage) {

@@ -1,33 +1,49 @@
 import Foundation
-import GenioCore
 
-/// Owns the WebRTC peer and one short HTTPS exchange with a trusted broker.
-/// No OpenAI key is stored on the phone.
+/// WebRTC is supplied by the app. The core can drive the same call lifecycle
+/// with a scripted transport in tests, without a microphone or API key.
 @MainActor
-final class GPTLiveSession {
+public protocol GPTLiveTransport: AnyObject {
+  var onMessage: ((Data) -> Void)? { get set }
+  var onFailure: ((String) -> Void)? { get set }
+  var lastVideoFrame: Date? { get }
+  func makeOffer() async throws -> String
+  func applyAnswer(_ sdp: String) async throws
+  func send(_ data: Data) -> Bool
+  func sessionStarted()
+  func silence()
+  func close()
+}
+
+@MainActor
+public final class GPTLiveSession {
+  public enum Failure { case connection, ended }
   private enum State { case connecting, configuring, ready, closing, closed }
-  private let transport: LiveRTCTransport
+  private let transport: GPTLiveTransport
   private var wire: GPTLiveProtocol
   private var state = State.connecting
   private var negotiation: Task<Void, Never>?
   private var timeout: Task<Void, Never>?
   private var commands: Task<Void, Never>?
+  private var visualConfirmations: Set<String> = []
+  private var confirmationFrame: Date?
 
-  var onReady: (() -> Void)?
-  var onFailure: ((String) -> Void)?
-  var onTranscript: ((_ text: String, _ fromUser: Bool) -> Void)?
-  var onCall: ((FunctionCall) async -> FunctionResponse)?
-  var lastVideoFrame: Date? { transport.lastVideoFrame }
+  public var onInterruption: (() -> Void)?
+  public var onReady: (() -> Void)?
+  public var onFailure: ((Failure) -> Void)?
+  public var onTranscript: ((_ text: String, _ fromUser: Bool) -> Void)?
+  public var onCall: ((FunctionCall) async -> FunctionResponse)?
+  public var lastVideoFrame: Date? { transport.lastVideoFrame }
 
-  init(glasses: GlassesManager, activatedByCall: Bool, closeLook: Bool) {
+  public init(transport: GPTLiveTransport, closeLook: Bool) {
     wire = GPTLiveProtocol(closeLook: closeLook)
-    transport = LiveRTCTransport(glasses: glasses)
-    transport.activatedByCall = activatedByCall
+    self.transport = transport
     transport.onMessage = { [weak self] data in self?.receive(data) }
     transport.onFailure = { [weak self] _ in self?.fail() }
   }
 
-  func start(endpoint: URL, token: String, language: VoiceLanguage) {
+  public func start(exchange: @escaping (String) async throws -> String) {
+    guard state == .connecting, negotiation == nil else { return }
     timeout = Task { [weak self] in
       try? await Task.sleep(for: .seconds(35))
       if !Task.isCancelled { self?.fail() }
@@ -37,7 +53,7 @@ final class GPTLiveSession {
       do {
         let offer = try await transport.makeOffer()
         try Task.checkCancellation()
-        let answer = try await Self.answer(offer, language: language, endpoint: endpoint, token: token)
+        let answer = try await exchange(offer)
         try Task.checkCancellation()
         try await transport.applyAnswer(answer)
       } catch {
@@ -46,24 +62,7 @@ final class GPTLiveSession {
     }
   }
 
-  private static func answer(_ offer: String, language: VoiceLanguage, endpoint: URL, token: String) async throws -> String {
-    var request = URLRequest(url: endpoint, timeoutInterval: 20)
-    request.httpMethod = "POST"
-    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = try JSONEncoder().encode(["sdp": offer, "language": language.rawValue])
-    let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-    defer { session.invalidateAndCancel() }
-    let (data, response) = try await session.data(for: request)
-    guard (response as? HTTPURLResponse)?.statusCode == 201, data.count <= 65536,
-          let sdp = try JSONDecoder().decode([String: String].self, from: data)["sdp"],
-          sdp.hasPrefix("v=0"), sdp.contains("\nm=audio "), !sdp.contains("\0") else {
-      throw URLError(.badServerResponse)
-    }
-    return sdp
-  }
-
-  func append(_ kind: GPTLiveProtocol.Context, _ text: String) {
+  public func append(_ kind: GPTLiveProtocol.Context, _ text: String) {
     guard state == .ready, !text.isEmpty else { return }
     guard let data = try? GPTLiveProtocol.append(kind, text: text), transport.send(data) else {
       fail()
@@ -90,16 +89,20 @@ final class GPTLiveSession {
       onReady?()
     case .input(let text): onTranscript?(text, true)
     case .output(let text): onTranscript?(text, false)
-    case .tools(let calls):
+    case .tools(let delegation, let calls):
       guard state == .ready else { fail(); return }
-      enqueue(calls)
-    case .error, .closed: fail()
+      enqueue(calls, delegation: delegation)
+    case .error:
+      // Nonfatal command rejections and interrupted speech leave the call
+      // open. Never log server messages, which may contain private content.
+      if state == .ready { onInterruption?() } else { fail() }
+    case .toolConfigurationError, .closed: fail()
     }
   }
 
   /// Serialize task mutations across delegations. A slow photo does not
   /// block media or the receipt of other data-channel events.
-  private func enqueue(_ calls: [FunctionCall]) {
+  private func enqueue(_ calls: [FunctionCall], delegation: String) {
     let previous = commands
     commands = Task { [weak self] in
       await previous?.value
@@ -107,12 +110,12 @@ final class GPTLiveSession {
       var results: [FunctionResponse] = []
       for call in calls {
         guard !Task.isCancelled, state == .ready, let onCall else { return }
-        if wire.allows(call) {
-          results.append(await onCall(call))
-        } else {
+        if let reason = refusal(call, delegation: delegation) {
           results.append(FunctionResponse(id: call.id, name: call.name, response: .object([
-            "status": .string("refused"), "error": .string("Tool unavailable or invalid arguments."),
+            "status": .string("refused"), "error": .string(reason),
           ])))
+        } else {
+          results.append(await onCall(call))
         }
       }
       guard !Task.isCancelled, state == .ready else { return }
@@ -123,22 +126,40 @@ final class GPTLiveSession {
     }
   }
 
-  private func fail() {
-    guard state != .closed, state != .closing else { return }
-    let message = state == .ready ? String(localized: "GPT-Live connection ended.")
-      : String(localized: "GPT-Live could not connect. Check the server and access token.")
-    let notify = onFailure
-    close()
-    notify?(message)
+  private func refusal(_ call: FunctionCall, delegation: String) -> String? {
+    guard wire.allows(call) else { return "Tool unavailable or invalid arguments." }
+    let completion = call.name == TaskTools.Name.proposeStepCompletion.rawValue
+    guard completion || call.name == TaskTools.Name.reportObservation.rawValue else { return nil }
+    guard let frame = transport.lastVideoFrame, Date().timeIntervalSince(frame) < 3 else {
+      return "No current camera view."
+    }
+    // A continuation can reuse the same sampled images for the entire
+    // delegation. Only a separate look may add a second confirmation.
+    if completion || call.args["verdict"]?.stringValue == StepVerdict.completed.rawValue {
+      guard frame != confirmationFrame, visualConfirmations.insert(delegation).inserted else {
+        return "Wait for a new view and a separate visual check."
+      }
+      confirmationFrame = frame
+    }
+    return nil
   }
 
-  func close() {
+  private func fail() {
+    guard state != .closed, state != .closing else { return }
+    let reason: Failure = state == .ready ? .ended : .connection
+    let notify = onFailure
+    close()
+    notify?(reason)
+  }
+
+  public func close() {
     guard state != .closed, state != .closing else { return }
     let started = state != .connecting
     state = .closing
     negotiation?.cancel()
     timeout?.cancel()
     commands?.cancel()
+    onInterruption = nil
     onReady = nil
     onFailure = nil
     onTranscript = nil
@@ -156,14 +177,5 @@ final class GPTLiveSession {
     state = .closed
     timeout?.cancel()
     transport.close()
-  }
-}
-
-/// Do not forward the bearer token or the SDP offer to a redirect target.
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-  func urlSession(_ session: URLSession, task: URLSessionTask,
-                  willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                  completionHandler: @escaping (URLRequest?) -> Void) {
-    completionHandler(nil)
   }
 }

@@ -1,11 +1,12 @@
 import AVFoundation
 import Foundation
+import GenioCore
 @preconcurrency import WebRTC
 
 /// One OpenAI Live session. Media goes through WebRTC's native audio unit and
 /// a custom DAT video source. The data channel carries UTF-8 events only.
 @MainActor
-final class LiveRTCTransport: NSObject {
+final class LiveRTCTransport: NSObject, GPTLiveTransport {
   var onMessage: ((Data) -> Void)?
   var onFailure: ((String) -> Void)?
   /// Set from CallSession.start() after AudioManager.releaseForCall().
