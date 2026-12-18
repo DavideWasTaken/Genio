@@ -1,0 +1,29 @@
+name: Verify Genio
+on:
+  push:
+    branches: [codex/genio-gpt-live]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test GenioCore
+        run: |
+          xcodebuild -version
+          swift test --package-path Packages/GenioCore
+      - name: Build unsigned iPhone app
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Genio.xcodeproj -scheme Genio -configuration Debug \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
