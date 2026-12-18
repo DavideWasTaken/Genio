@@ -5,7 +5,7 @@ struct ContentView: View {
   @ObservedObject var genio: GenioController
   @ObservedObject var glasses: GlassesManager
   @ObservedObject var live: LiveConversationEngine
-  @AppStorage(LiveProvider.selectionKey) private var provider = LiveProvider.gemini
+  @AppStorage(LiveProvider.selectionKey) private var provider = LiveProvider.defaultProvider
   @State private var showSettings = false
   @State private var configured = false
 

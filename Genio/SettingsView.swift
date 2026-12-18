@@ -10,7 +10,7 @@ struct SettingsView: View {
   @ObservedObject var glasses: GlassesManager
   @ObservedObject var live: LiveConversationEngine
   @Environment(\.dismiss) private var dismiss
-  @AppStorage(LiveProvider.selectionKey) private var provider = LiveProvider.gemini
+  @AppStorage(LiveProvider.selectionKey) private var provider = LiveProvider.defaultProvider
   @AppStorage(LiveProvider.coachOptInKey) private var useGeminiCoach = false
   @AppStorage(SettingKey.pressType) private var pressType = "shortPress"
   @AppStorage(SettingKey.geminiVoice) private var geminiVoice = LiveConversationEngine.defaultVoice
@@ -23,8 +23,8 @@ struct SettingsView: View {
       Form {
         Section {
           Picker("Live provider", selection: $provider) {
-            Text(verbatim: LiveProvider.gemini.displayName).tag(LiveProvider.gemini)
             Text(verbatim: LiveProvider.openAI.displayName).tag(LiveProvider.openAI)
+            Text(verbatim: LiveProvider.gemini.displayName).tag(LiveProvider.gemini)
           }
           .pickerStyle(.segmented)
           if provider == .gemini {

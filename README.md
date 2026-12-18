@@ -13,8 +13,8 @@
   <img alt="iOS 18+" src="https://img.shields.io/badge/iOS-18%2B-black">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-SwiftUI-orange">
   <img alt="Meta DAT SDK 1.0" src="https://img.shields.io/badge/Meta%20DAT%20SDK-1.0-blue">
-  <img alt="Gemini Live" src="https://img.shields.io/badge/Gemini-Live-4285F4">
   <img alt="GPT-Live 1.2" src="https://img.shields.io/badge/GPT--Live-1.2-14866D">
+  <img alt="Gemini Live" src="https://img.shields.io/badge/Gemini-Live-4285F4">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
@@ -23,7 +23,7 @@
 ## What it does
 
 - **One button.** Press the capture button on your glasses: GENIO wakes up and you just talk ("I'm making coffee with a moka pot", "help me assemble this shelf"). Say "Genio stop" to put it to sleep. The task is saved, even if you close the app, so the next press picks up where you left off.
-- **A natural conversation.** Choose [Gemini Live](https://ai.google.dev/gemini-api/docs/live-api) (default) or GPT-Live 1.2. Talk through the glasses and let Genio turn on the camera when it needs to see.
+- **A natural conversation.** Genio uses GPT-Live 1.2 by default. You can switch to [Gemini Live](https://ai.google.dev/gemini-api/docs/live-api) in Settings. Talk through the glasses and let Genio turn on the camera when it needs to see.
 - **Step by step.** The model proposes a plan of 3 to 12 short steps. Genio's task engine validates it and guides you one step at a time. Say "done", "back", "new task", or ask "which screw?" or "is this right?".
 - **It checks your work.** A step moves on when you say so, or when the camera shows it done *consistently*. A separate Gemini vision coach can check progress every few seconds and flag mistakes. It's included with Gemini Live and optional with GPT-Live.
 - **It looks closely.** With the Gemini coach enabled, Genio can take a sharper photo to read a label or inspect a small part.
@@ -62,8 +62,8 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Next on the roadmap: a bri
 
 - A Mac with **Xcode 26.4+** and an iPhone on **iOS 18+**
 - **Ray-Ban Meta** glasses with up-to-date software, paired with the iPhone as a Bluetooth audio device, and the **Meta AI** app with **Developer Mode** on (Meta AI → Settings → App Info → tap the version number 5 times → Developer Mode)
-- For **Gemini Live**, a [Gemini API key](https://aistudio.google.com/apikey)
 - For **GPT-Live 1.2**, a [private HTTPS session broker](server/README.md) with an OpenAI project key and a separate app token. You can use GPT-Live without a Gemini key.
+- For **Gemini Live** or optional Gemini visual checks, a [Gemini API key](https://aistudio.google.com/apikey).
 
 ## Build and run
 
@@ -82,10 +82,10 @@ In the app:
 
 1. **Link with Meta AI**: Meta AI opens to approve Genio.
 2. **Connect glasses**: wear them and approve the camera in Meta AI. *Button* turns green; *Camera* stays off until Genio needs to see.
-3. Open **Settings → Live provider** with the call off.
-   - **Gemini Live** is selected by default. Open **Gemini API key**, paste your key, tap **Save** and pick a voice.
+3. Open **Settings → Live provider** with the call off. Genio selects **GPT-Live 1.2** unless you already saved a provider choice. Updating the app preserves that choice.
    - For **GPT-Live 1.2**, follow [the server setup](server/README.md) first. Open **Session server**, enter your full HTTPS endpoint (e.g. `https://genio.example.org/api/session`) and paste `GENIO_SESSION_TOKEN` into **Private app token**. Tap **Save**. Never enter your OpenAI API key on the phone. Changing the address requires entering the token again.
    - **Use Gemini for visual checks** is off by default with GPT-Live. Turn it on and add a Gemini key only if you want the separate coach and close-up photos.
+   - To use **Gemini Live** for conversations, select it, open **Gemini API key**, paste your key, tap **Save** and pick a voice.
 4. Choose **Voice language** and the **Glasses** button press. Run **Test audio and camera** to check the Bluetooth route.
 5. Press the button on your glasses and say what you're doing. GPT-Live has no start or stop chime.
 

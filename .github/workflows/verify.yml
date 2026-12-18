@@ -1,7 +1,7 @@
 name: Verify Genio
 on:
   push:
-    branches: [codex/genio-gpt-live]
+    branches: [main, codex/genio-gpt-live]
   workflow_dispatch:
 
 permissions:

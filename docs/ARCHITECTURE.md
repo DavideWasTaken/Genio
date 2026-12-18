@@ -1,7 +1,8 @@
 # Genio architecture
 
-Genio is a step-by-step coach. Gemini Live (default) or GPT-Live 1.2 handles
-the conversation. Both use the same local task engine.
+Genio is a step-by-step coach. GPT-Live 1.2 is the default conversation
+provider. Users can select Gemini Live in Settings. Both providers use the
+same local task engine.
 
 ## Components
 
@@ -266,6 +267,8 @@ announced at once.
   silence (`.playback` + `.mixWithOthers`) while the glasses are connected,
   so iOS does not suspend the app and the capture button still arrives. iOS
   can still terminate the app; nothing more is promised.
+- Genio uses GPT-Live 1.2 when no provider choice has been saved. An update
+  preserves an explicit choice of Gemini Live or GPT-Live.
 - Configuration controls are disabled during a call. Provider, voice language
   and button choice apply at the next start. Gemini's voice and key are
   preserved when switching providers.

@@ -1,8 +1,7 @@
 import Foundation
+import GenioCore
 
-enum LiveProvider: String {
-  case gemini, openAI
-
+extension LiveProvider {
   static let selectionKey = "liveProvider"
   static let coachOptInKey = "openAIUsesGeminiCoach"
 
@@ -14,7 +13,7 @@ enum LiveProvider: String {
   }
 
   static var current: LiveProvider {
-    LiveProvider(rawValue: UserDefaults.standard.string(forKey: selectionKey) ?? "") ?? .gemini
+    LiveProvider(savedValue: UserDefaults.standard.string(forKey: selectionKey))
   }
 
   var isConfigured: Bool {

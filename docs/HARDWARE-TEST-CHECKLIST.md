@@ -7,8 +7,9 @@ anything that fails.
 
 Use an iPhone on iOS 18+ and charged, updated glasses paired in iOS Bluetooth
 settings **and** linked in Meta AI with Developer Mode on. Check the hardware
-in section 1 for both providers. Sections 2–5 cover Gemini Live with a Gemini
-API key. Section 6 covers GPT-Live with a [private broker](../server/README.md).
+in section 1 for both providers. Start with section 6 for GPT-Live, the default,
+using a [private broker](../server/README.md). Select Gemini Live in Settings
+and add a Gemini API key before running sections 2–5.
 Keep secrets, private transcripts and task details out of shared test reports.
 
 ## 1. Glasses and audio route
@@ -76,7 +77,8 @@ Use a trusted HTTPS broker and a test token. Record the iPhone, iOS version,
 glasses firmware and audio route. A hardware test chime alone cannot verify
 the native WebRTC audio path.
 
-- [ ] On a fresh install Gemini Live is the default. Choose **GPT-Live 1.2** in Settings. Leave **Use Gemini for visual checks** off and the Gemini key empty.
+- [ ] On a fresh install, confirm the home screen and **Settings → Live provider** both show **GPT-Live 1.2**. Verify **Use Gemini for visual checks** is off. Leave the Gemini key empty.
+- [ ] On upgrade with no saved provider choice, verify GPT-Live is selected. On a device with an explicit Gemini Live selection, verify the upgrade preserves it. Select GPT-Live to continue these tests.
 - [ ] Before setup, the home screen with connected glasses prompts for a server and token. **Session server** rejects HTTP, a missing `/api/session`, a short token and a dummy `sk-` API key.
 - [ ] Enter a valid HTTPS endpoint and the private app token. Save, reopen Settings and confirm the server host appears. Change the address and check that saving requires re-entering the token. Cancel and confirm the original server still works.
 - [ ] Press the glasses button. Check live status and connected seconds in the Log. Expect no start chime, Gemini token count or JPEG frame counters. Confirm the provider, credentials and other settings are locked during the call.
@@ -87,7 +89,7 @@ the native WebRTC audio path.
 - [ ] Try a validly formatted but incorrect test token. Confirm startup fails cleanly and the Log contains no credentials. Restore the correct token.
 - [ ] Drop the network mid-task. Confirm the session ends without automatic reconnection. Restore connectivity, start a new call and check the saved step.
 - [ ] Test "Genio stop", system hang-up and glasses disconnect separately. Confirm the camera and microphone stop, with no end chime. Start again from the locked phone using the glasses button.
-- [ ] Switch back to Gemini Live and verify the saved Gemini key, chosen voice and task still work.
+- [ ] Select Gemini Live, add a Gemini key if needed and choose a voice. Relaunch the app and verify the provider, saved key, voice and task still work.
 
 ## Known risks to watch
 

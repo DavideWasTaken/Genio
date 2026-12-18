@@ -41,7 +41,7 @@ final class GenioController: ObservableObject {
     interval: { Tuning.coachInterval },
     isBusy: { [unowned self] in self.live.isModelSpeaking })
   private var generation = 0
-  private var provider = LiveProvider.gemini
+  private var provider = LiveProvider.current
   private var useCoach = false
   private var cancellables: Set<AnyCancellable> = []
 
